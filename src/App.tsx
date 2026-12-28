@@ -1,0 +1,1088 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { Boxes, ClipboardList, History, PackageCheck, User as UserIcon } from 'lucide-react';
+import { ConfirmModal } from './components/ConfirmModal';
+import { WmsDashboard } from './components/Dashboard/WmsDashboard';
+import { HistoryTab } from './components/HistoryTab';
+import { InventoryTab } from './components/InventoryTab';
+import { CartPanel } from './components/RequestForm/CartPanel';
+import { ItemDetailsPanel } from './components/RequestForm/ItemDetailsPanel';
+import { ItemSearchPanel } from './components/RequestForm/ItemSearchPanel';
+import { ProfilePanel } from './components/RequestForm/ProfilePanel';
+import { StorageManagementView } from './components/StorageManagementView';
+import { ToastContainer } from './components/ToastContainer';
+import {
+  DEFAULT_USER_PROFILE,
+  getTodayDateKey,
+  SEED_HISTORY,
+  SEED_PARTS,
+} from './data/seedData';
+import { buildInitialRackMap } from './data/warehouseLayout';
+import {
+  auth,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  firebaseProjectId,
+  googleProvider,
+  testConnection,
+} from './lib/firebase';
+import {
+  adjustPartStockInFirestore,
+  checkIsAdminUser,
+  createPartInFirestore,
+  fetchPartAssetsFromFirestore,
+  fetchPartsFromFirestore,
+  fetchRequestDetailsFromFirestore,
+  fetchRequestsFromFirestore,
+  fetchSeedStatus,
+  fetchUserProfileFromFirestore,
+  savePartAssetToFirestore,
+  saveUserProfileToFirestore,
+  seedPartsToFirestore,
+  submitMaterialRequestToFirestore,
+  updateRequestStatusInFirestore,
+  uploadRequestFileToFirestore,
+} from './lib/firestoreService';
+import { compressImageForFirestore, encodeFileForFirestore } from './lib/imageUtils';
+import {
+  ActiveTab,
+  CartItem,
+  MaterialRequest,
+  PartRecord,
+  RackStatus,
+  RequestStatus,
+  ToastMessage,
+  TopNavSection,
+  UserProfile,
+  WMS_LIMITS,
+} from './types/wms';
+
+const STORAGE_KEYS = {
+  parts: 'ptstn_wms_parts_v1',
+  photos: 'ptstn_wms_part_photos_v1',
+  cart: 'ptstn_wms_cart_v1',
+  history: 'ptstn_wms_history_v1',
+  profile: 'ptstn_wms_profile_v1',
+  racks: 'ptstn_wms_racks_v1',
+};
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  const [activeSection, setActiveSection] = useState<TopNavSection>('dashboard');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('request');
+  const [rackMap, setRackMap] = useState<Record<string, RackStatus>>(() =>
+    readStorage<Record<string, RackStatus>>(STORAGE_KEYS.racks, buildInitialRackMap())
+  );
+  const [parts, setParts] = useState<PartRecord[]>(() =>
+    readStorage<PartRecord[]>(STORAGE_KEYS.parts, SEED_PARTS)
+  );
+  const [partPhotos, setPartPhotos] = useState<Record<string, string>>(() =>
+    readStorage<Record<string, string>>(STORAGE_KEYS.photos, {})
+  );
+  const [cart, setCart] = useState<CartItem[]>(() =>
+    readStorage<CartItem[]>(STORAGE_KEYS.cart, [])
+  );
+  const [history, setHistory] = useState<MaterialRequest[]>(() =>
+    readStorage<MaterialRequest[]>(STORAGE_KEYS.history, SEED_HISTORY)
+  );
+  const [profile, setProfile] = useState<UserProfile>(() =>
+    readStorage<UserProfile>(STORAGE_KEYS.profile, DEFAULT_USER_PROFILE)
+  );
+
+  const [selectedPartId, setSelectedPartId] = useState<string | null>(SEED_PARTS[0].id);
+  const [selectedCartIds, setSelectedCartIds] = useState<string[]>([]);
+  const [submittingRequest, setSubmittingRequest] = useState(false);
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  // Firebase Auth & automatic connection state
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [firebaseConnected, setFirebaseConnected] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [firestoreSeeded, setFirestoreSeeded] = useState(false);
+
+  const pushToast = useCallback(
+    (type: ToastMessage['type'], title: string, description?: string) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, type, title, description }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4200);
+    },
+    []
+  );
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Persist local state snapshots
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.racks, JSON.stringify(rackMap));
+  }, [rackMap]);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.parts, JSON.stringify(parts));
+  }, [parts]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.photos, JSON.stringify(partPhotos));
+    } catch {
+      // ignore quota overflow on localStorage when large photos live in Firestore
+    }
+  }, [partPhotos]);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.cart, JSON.stringify(cart));
+  }, [cart]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.history, JSON.stringify(history));
+    } catch {
+      // ignore quota overflow on localStorage when attachments live in Firestore
+    }
+  }, [history]);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(profile));
+  }, [profile]);
+
+  // Automatic Firebase connection, catalog load, & Auth session listener
+  useEffect(() => {
+    let active = true;
+
+    const autoConnectAndLoadCatalog = async () => {
+      const ok = await testConnection();
+      if (!active) return;
+      setFirebaseConnected(ok);
+      if (!ok) return;
+
+      try {
+        const [remoteParts, remoteAssets] = await Promise.all([
+          fetchPartsFromFirestore(),
+          fetchPartAssetsFromFirestore(),
+        ]);
+        if (!active) return;
+
+        if (remoteParts.length > 0) {
+          setParts(remoteParts);
+          setSelectedPartId((prev) =>
+            remoteParts.some((p) => p.id === prev) ? prev : remoteParts[0].id
+          );
+        }
+
+        if (Object.keys(remoteAssets).length > 0) {
+          const urlMap: Record<string, string> = {};
+          Object.entries(remoteAssets).forEach(([k, v]) => {
+            urlMap[k] = v.dataUrl;
+          });
+          setPartPhotos((prev) => ({ ...prev, ...urlMap }));
+        }
+      } catch (err) {
+        // Gracefully keep local catalog if remote rules are pending or empty
+        console.warn('Auto catalog sync skipped:', err);
+      }
+    };
+
+    void autoConnectAndLoadCatalog();
+
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setIsAdmin(false);
+        return;
+      }
+
+      setFirebaseConnected(true);
+      const adminFlag = await checkIsAdminUser(user.uid, user.email, user.emailVerified);
+      setIsAdmin(adminFlag);
+
+      try {
+        const [seeded, remoteRequests, remoteProfile] = await Promise.all([
+          fetchSeedStatus(),
+          fetchRequestsFromFirestore(adminFlag),
+          fetchUserProfileFromFirestore(user.uid),
+        ]);
+
+        setFirestoreSeeded(seeded);
+        if (remoteRequests.length > 0) {
+          setHistory(remoteRequests);
+        }
+
+        if (remoteProfile) {
+          setProfile(remoteProfile);
+        } else {
+          setProfile((prev) => ({
+            ...prev,
+            uid: user.uid,
+            fullName: prev.fullName || user.displayName || 'WAREHOUSE USER',
+            photoDataUrl: prev.photoDataUrl || user.photoURL || '',
+          }));
+        }
+      } catch (err) {
+        console.error('Failed syncing authenticated Firestore data:', err);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const selectedPart = useMemo(
+    () => parts.find((p) => p.id === selectedPartId) ?? parts[0] ?? null,
+    [parts, selectedPartId]
+  );
+
+  const requestsToday = useMemo(() => {
+    const today = getTodayDateKey();
+    return history.filter((r) => r.dateKey === today).length;
+  }, [history]);
+
+  const lowStockCount = useMemo(
+    () => parts.filter((p) => p.currentStock <= p.minStock).length,
+    [parts]
+  );
+
+  // ---- Auth Actions ----
+  const handleSignIn = async () => {
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      pushToast(
+        'success',
+        'Connected to Firebase',
+        `Signed in as ${cred.user.email ?? cred.user.displayName} (${firebaseProjectId}).`
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Sign-in failed',
+        err instanceof Error ? err.message : 'Unable to complete Google sign-in.'
+      );
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      setIsAdmin(false);
+      pushToast('info', 'Signed out', 'Returned to local workspace mode.');
+    } catch (err) {
+      pushToast('error', 'Sign-out failed', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  // ---- Cart & Request Actions ----
+  const handleAddToCart = ({
+    part,
+    itemColor,
+    quantity,
+    reason,
+    warehouseLocation,
+    factoryArea,
+  }: {
+    part: PartRecord;
+    itemColor: string;
+    quantity: number;
+    reason: string;
+    warehouseLocation: string;
+    factoryArea: string;
+  }) => {
+    const alreadyInCart = cart
+      .filter((c) => c.partId === part.id)
+      .reduce((sum, c) => sum + c.quantity, 0);
+
+    if (alreadyInCart + quantity > part.currentStock) {
+      pushToast(
+        'warning',
+        'Insufficient available stock',
+        `${part.itemCode} has ${part.currentStock} available (${alreadyInCart} already in cart).`
+      );
+      return;
+    }
+
+    const newItem: CartItem = {
+      cartId: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      partId: part.id,
+      itemCode: part.itemCode,
+      itemName: part.itemName,
+      itemColor,
+      quantity,
+      unit: part.unit,
+      reason,
+      factoryArea,
+      warehouseLocation,
+    };
+
+    setCart((prev) => [...prev, newItem]);
+    pushToast(
+      'success',
+      'Item added to cart',
+      `${quantity} ${part.unit} × ${part.itemCode}`
+    );
+  };
+
+  const handleToggleCartRow = (cartId: string) => {
+    setSelectedCartIds((prev) =>
+      prev.includes(cartId) ? prev.filter((id) => id !== cartId) : [...prev, cartId]
+    );
+  };
+
+  const handleToggleCartAll = () => {
+    if (selectedCartIds.length === cart.length) {
+      setSelectedCartIds([]);
+    } else {
+      setSelectedCartIds(cart.map((c) => c.cartId));
+    }
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedCartIds.length === 0) return;
+    const count = selectedCartIds.length;
+    setCart((prev) => prev.filter((c) => !selectedCartIds.includes(c.cartId)));
+    setSelectedCartIds([]);
+    pushToast('info', 'Items deleted', `Removed ${count} selected row(s) from cart.`);
+  };
+
+  const handleSubmitRequest = async () => {
+    if (cart.length === 0) {
+      pushToast('warning', 'Cart is empty', 'Add at least one material before submitting.');
+      return;
+    }
+
+    // Validate stock across aggregated cart quantities
+    const qtyByPart = new Map<string, number>();
+    cart.forEach((c) => qtyByPart.set(c.partId, (qtyByPart.get(c.partId) ?? 0) + c.quantity));
+    for (const [partId, qty] of qtyByPart.entries()) {
+      const target = parts.find((p) => p.id === partId);
+      if (!target || qty > target.currentStock) {
+        pushToast(
+          'warning',
+          'Stock validation failed',
+          `Not enough stock left for ${target?.itemCode ?? partId}.`
+        );
+        return;
+      }
+    }
+
+    setSubmittingRequest(true);
+    try {
+      const dateKey = getTodayDateKey();
+      const compactDate = dateKey.replace(/-/g, '');
+      const seq = String(history.length + 1).padStart(3, '0');
+      const rand = Math.random().toString(36).slice(2, 5).toUpperCase();
+      const requestId = `REQ-${compactDate}-${seq}${rand}`;
+      const nowIso = new Date().toISOString();
+      const totalQuantity = cart.reduce((acc, item) => acc + item.quantity, 0);
+
+      const newRequest: MaterialRequest = {
+        id: requestId,
+        requestId,
+        requesterUid: firebaseUser?.uid ?? profile.uid,
+        requesterEmail: firebaseUser?.email ?? BOOTSTRAPPED_ADMIN_EMAIL,
+        requesterHrmid: profile.hrmid,
+        requesterName: profile.fullName,
+        requesterDept: profile.department,
+        warehouseLocation: cart[0].warehouseLocation,
+        factoryArea: cart[0].factoryArea,
+        totalItems: cart.length,
+        totalQuantity,
+        status: 'Pending',
+        notes: '',
+        dateKey,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        items: cart.map((c, idx) => ({
+          id: `item-${idx + 1}`,
+          partId: c.partId,
+          itemCode: c.itemCode,
+          itemName: c.itemName,
+          itemColor: c.itemColor,
+          quantity: c.quantity,
+          unit: c.unit,
+          reason: c.reason,
+          factoryArea: c.factoryArea,
+          warehouseLocation: c.warehouseLocation,
+        })),
+        files: [],
+      };
+
+      if (firebaseUser) {
+        await submitMaterialRequestToFirestore(newRequest, parts);
+      }
+
+      // Deduct stock in local state
+      setParts((prev) =>
+        prev.map((part) => {
+          const deduct = qtyByPart.get(part.id);
+          if (!deduct) return part;
+          return {
+            ...part,
+            currentStock: Math.max(0, part.currentStock - deduct),
+            updatedAt: nowIso,
+          };
+        })
+      );
+
+      setHistory((prev) => [newRequest, ...prev]);
+      setCart([]);
+      setSelectedCartIds([]);
+      setActiveTab('history');
+      pushToast(
+        'success',
+        'Request submitted',
+        `Created ${requestId} and deducted ${totalQuantity} unit(s) from stock.`
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Submission failed',
+        err instanceof Error ? err.message : 'Unable to submit request.'
+      );
+    } finally {
+      setSubmittingRequest(false);
+    }
+  };
+
+  // ---- Photo & File Upload Actions ----
+  const handleUploadPartPhoto = async (part: PartRecord, file: File) => {
+    try {
+      const encoded = await compressImageForFirestore(file, WMS_LIMITS.ASSET_MAX_BYTES, 640);
+      if (encoded.mimeType === 'application/pdf' || encoded.mimeType === 'text/plain') {
+        throw new Error('Part photo must be an image file.');
+      }
+
+      if (firebaseUser) {
+        await savePartAssetToFirestore(
+          part,
+          {
+            fileName: encoded.fileName,
+            mimeType: encoded.mimeType,
+            dataUrl: encoded.dataUrl,
+            sizeBytes: encoded.sizeBytes,
+          },
+          isAdmin
+        );
+      }
+
+      setPartPhotos((prev) => ({ ...prev, [part.id]: encoded.dataUrl }));
+      setParts((prev) =>
+        prev.map((p) => (p.id === part.id ? { ...p, hasPhoto: true } : p))
+      );
+      pushToast(
+        'success',
+        'Part photo saved',
+        firebaseUser
+          ? `${part.itemCode} photo stored in Firestore.`
+          : `${part.itemCode} photo saved locally.`
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Photo upload failed',
+        err instanceof Error ? err.message : 'Could not save image.'
+      );
+    }
+  };
+
+  const handleUploadAvatar = async (file: File) => {
+    try {
+      const encoded = await compressImageForFirestore(
+        file,
+        WMS_LIMITS.PROFILE_PHOTO_MAX_BYTES,
+        360
+      );
+      const updatedProfile: UserProfile = {
+        ...profile,
+        photoDataUrl: encoded.dataUrl,
+        updatedAt: new Date().toISOString(),
+      };
+      if (firebaseUser) {
+        await saveUserProfileToFirestore({ ...updatedProfile, uid: firebaseUser.uid });
+      }
+      setProfile(updatedProfile);
+      pushToast(
+        'success',
+        'Profile photo updated',
+        firebaseUser ? 'Saved to Firestore profile.' : 'Saved locally.'
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Avatar upload failed',
+        err instanceof Error ? err.message : 'Unable to save avatar.'
+      );
+    }
+  };
+
+  const handleSaveProfile = async (next: {
+    hrmid: string;
+    fullName: string;
+    department: string;
+  }) => {
+    const updatedProfile: UserProfile = {
+      ...profile,
+      hrmid: next.hrmid.trim() || profile.hrmid,
+      fullName: next.fullName.trim().toUpperCase() || profile.fullName,
+      department: next.department.trim().toUpperCase() || profile.department,
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      if (firebaseUser) {
+        await saveUserProfileToFirestore({ ...updatedProfile, uid: firebaseUser.uid });
+      }
+      setProfile(updatedProfile);
+      pushToast('success', 'Profile saved');
+    } catch (err) {
+      pushToast(
+        'error',
+        'Profile save failed',
+        err instanceof Error ? err.message : 'Unable to update profile.'
+      );
+    }
+  };
+
+  // ---- History Actions ----
+  const handleLoadRequestDetails = async (requestId: string) => {
+    if (!firebaseUser) return;
+    try {
+      const { items, files } = await fetchRequestDetailsFromFirestore(requestId);
+      setHistory((prev) =>
+        prev.map((r) => (r.id === requestId ? { ...r, items, files } : r))
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Could not load request items',
+        err instanceof Error ? err.message : undefined
+      );
+    }
+  };
+
+  const handleUpdateRequestStatus = async (
+    requestId: string,
+    status: RequestStatus,
+    notes: string
+  ) => {
+    try {
+      if (firebaseUser) {
+        await updateRequestStatusInFirestore(requestId, status, notes);
+      }
+      setHistory((prev) =>
+        prev.map((r) =>
+          r.id === requestId
+            ? { ...r, status, notes, updatedAt: new Date().toISOString() }
+            : r
+        )
+      );
+      pushToast('success', 'Request updated', `${requestId} marked as ${status}.`);
+    } catch (err) {
+      pushToast(
+        'error',
+        'Status update failed',
+        err instanceof Error ? err.message : undefined
+      );
+    }
+  };
+
+  const handleUploadRequestAttachment = async (requestId: string, file: File) => {
+    try {
+      const encoded = await encodeFileForFirestore(file);
+      let attachment = {
+        id: `local-${Date.now()}`,
+        fileName: encoded.fileName,
+        mimeType: encoded.mimeType,
+        dataUrl: encoded.dataUrl,
+        sizeBytes: encoded.sizeBytes,
+        uploadedBy: firebaseUser?.uid ?? profile.uid,
+        uploadedAt: new Date().toISOString(),
+      };
+      if (firebaseUser) {
+        attachment = await uploadRequestFileToFirestore(requestId, encoded);
+      }
+      setHistory((prev) =>
+        prev.map((r) =>
+          r.id === requestId ? { ...r, files: [...(r.files ?? []), attachment] } : r
+        )
+      );
+      pushToast(
+        'success',
+        'Attachment uploaded',
+        firebaseUser ? 'Saved to Firestore.' : 'Saved locally.'
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Attachment upload failed',
+        err instanceof Error ? err.message : undefined
+      );
+    }
+  };
+
+  // ---- Inventory Actions ----
+  const handleAdjustStock = async (part: PartRecord, delta: number, note: string) => {
+    const newStock = Math.max(0, part.currentStock + delta);
+    try {
+      if (firebaseUser) {
+        await adjustPartStockInFirestore(
+          part,
+          newStock,
+          delta >= 0 ? 'IN' : 'OUT',
+          note,
+          profile.fullName
+        );
+      }
+      setParts((prev) =>
+        prev.map((p) =>
+          p.id === part.id
+            ? { ...p, currentStock: newStock, updatedAt: new Date().toISOString() }
+            : p
+        )
+      );
+      pushToast(
+        'success',
+        delta >= 0 ? 'Stock increased' : 'Stock reduced',
+        `${part.itemCode}: ${part.currentStock} → ${newStock} ${part.unit}`
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Stock adjustment failed',
+        err instanceof Error ? err.message : undefined
+      );
+    }
+  };
+
+  const handleAddPart = async (
+    draft: Omit<PartRecord, 'id' | 'orgId' | 'updatedAt' | 'updatedBy'>
+  ) => {
+    if (parts.some((p) => p.itemCode.toUpperCase() === draft.itemCode.toUpperCase())) {
+      pushToast('warning', 'Duplicate item code', `${draft.itemCode} already exists.`);
+      return;
+    }
+    const created: PartRecord = {
+      ...draft,
+      id: draft.itemCode.toUpperCase(),
+      orgId: WMS_LIMITS.ORG_ID,
+      updatedAt: new Date().toISOString(),
+      updatedBy: firebaseUser?.uid ?? profile.uid,
+    };
+
+    try {
+      if (firebaseUser) {
+        await createPartInFirestore(created);
+      }
+      setParts((prev) => [created, ...prev]);
+      pushToast('success', 'Part added', `${created.itemCode} registered in catalog.`);
+    } catch (err) {
+      pushToast(
+        'error',
+        'Add part failed',
+        err instanceof Error ? err.message : undefined
+      );
+    }
+  };
+
+  const handleSeedFirestore = async () => {
+    try {
+      await seedPartsToFirestore(SEED_PARTS);
+      setFirestoreSeeded(true);
+      const freshParts = await fetchPartsFromFirestore();
+      if (freshParts.length > 0) setParts(freshParts);
+      pushToast(
+        'success',
+        'Catalog seeded to Firestore',
+        `Saved ${SEED_PARTS.length} industrial SKUs to ${firebaseProjectId}.`
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Seed failed',
+        err instanceof Error ? err.message : undefined
+      );
+    }
+  };
+
+  const handleUpdateRackStatus = useCallback(
+    (slotKey: string, status: RackStatus) => {
+      setRackMap((prev) => ({ ...prev, [slotKey]: status }));
+      pushToast(
+        'success',
+        `Bin ${slotKey} updated`,
+        `Rack status set to ${
+          status === 'full' ? 'Full' : status === 'partial' ? 'Not Full' : 'Empty'
+        }.`
+      );
+    },
+    [pushToast]
+  );
+
+  const handleRequestPartFromRack = useCallback((part: PartRecord) => {
+    setSelectedPartId(part.id);
+    setActiveTab('request');
+    setActiveSection('requester');
+  }, []);
+
+  const navItems: Array<{ id: TopNavSection; label: string }> = [
+    { id: 'dashboard', label: 'Dashboard' },
+    { id: 'storage', label: 'Storage Management' },
+    { id: 'requester', label: 'Part Requester' },
+    { id: 'products', label: 'Products' },
+    { id: 'history', label: 'History' },
+  ];
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#f4f1ee] text-stone-900">
+      {/* Top WMS Header Navigation Bar */}
+      <header className="sticky top-0 z-30 bg-[#f4f1ee]/95 backdrop-blur-xs border-b border-stone-200/80">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          {/* Brand Logo */}
+          <button
+            type="button"
+            onClick={() => setActiveSection('dashboard')}
+            className="flex items-center gap-2.5 shrink-0 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ff6b35]/50 rounded-md"
+          >
+            <svg
+              viewBox="0 0 28 24"
+              className="w-7 h-6 shrink-0"
+              fill="none"
+              aria-hidden="true"
+            >
+              <rect x="0" y="9" width="2.5" height="6" rx="1.25" fill="#fb923c" />
+              <rect x="4.5" y="6" width="2.5" height="12" rx="1.25" fill="#f97316" />
+              <rect x="9" y="3" width="2.5" height="18" rx="1.25" fill="#ff6b35" />
+              <rect x="13.5" y="1" width="2.5" height="22" rx="1.25" fill="#ea580c" />
+              <rect x="18" y="4" width="2.5" height="16" rx="1.25" fill="#ff6b35" />
+              <rect x="22.5" y="8" width="2.5" height="8" rx="1.25" fill="#fb923c" />
+            </svg>
+            <span className="text-base font-semibold tracking-tight text-stone-900">
+              PT STN WMS
+            </span>
+          </button>
+
+          {/* Centered Single-Line Navigation Menu */}
+          <nav
+            className="hidden md:flex items-center gap-1 p-1 bg-stone-200/60 border border-stone-200/80 rounded-xl"
+            aria-label="Primary WMS menu"
+          >
+            {navItems.map((item) => {
+              const active = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveSection(item.id)}
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-white text-stone-900 shadow-xs font-semibold'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* User Profile Avatar */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSection('requester');
+                setActiveTab('request');
+              }}
+              title={
+                firebaseUser
+                  ? `${profile.fullName} · ${firebaseUser.email ?? ''}`
+                  : `${profile.fullName} · Profile`
+              }
+              aria-label="Open Profile"
+              className="w-9 h-9 rounded-full overflow-hidden border border-stone-300 bg-white flex items-center justify-center shadow-xs hover:ring-2 hover:ring-[#ff6b35]/40 transition-all"
+            >
+              {profile.photoDataUrl ? (
+                <img
+                  src={profile.photoDataUrl}
+                  alt={profile.fullName}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <UserIcon className="w-4 h-4 text-stone-600" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Scrollable Menu Row */}
+        <nav
+          className="md:hidden px-3 pb-2.5 flex items-center gap-1 overflow-x-auto wms-scroll"
+          aria-label="Mobile WMS menu"
+        >
+          {navItems.map((item) => {
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveSection(item.id)}
+                className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                  active
+                    ? 'bg-white text-stone-900 shadow-xs font-semibold border border-stone-200'
+                    : 'text-stone-600 hover:text-stone-900 bg-stone-200/50'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
+
+      {/* Main Content Shell */}
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-6 pt-5 pb-16 space-y-4">
+        {activeSection === 'dashboard' && (
+          <WmsDashboard
+            parts={parts}
+            requests={history}
+            rackMap={rackMap}
+            onNavigate={(section) => setActiveSection(section)}
+            onUpdateRackStatus={handleUpdateRackStatus}
+            onRequestPart={handleRequestPartFromRack}
+          />
+        )}
+
+        {activeSection === 'storage' && (
+          <StorageManagementView
+            rackMap={rackMap}
+            parts={parts}
+            onUpdateRackStatus={handleUpdateRackStatus}
+            onRequestPart={handleRequestPartFromRack}
+          />
+        )}
+
+        {activeSection === 'products' && (
+          <InventoryTab
+            parts={parts}
+            partPhotos={partPhotos}
+            requests={history}
+            isSignedIn={Boolean(firebaseUser)}
+            isAdmin={isAdmin}
+            firestoreSeeded={firestoreSeeded}
+            onAdjustStock={handleAdjustStock}
+            onAddPart={handleAddPart}
+            onUploadPartPhoto={handleUploadPartPhoto}
+            onSeedFirestore={handleSeedFirestore}
+          />
+        )}
+
+        {activeSection === 'history' && (
+          <HistoryTab
+            requests={history}
+            isAdmin={isAdmin}
+            isSignedIn={Boolean(firebaseUser)}
+            onLoadRequestDetails={handleLoadRequestDetails}
+            onUpdateStatus={handleUpdateRequestStatus}
+            onUploadAttachment={handleUploadRequestAttachment}
+          />
+        )}
+
+        {activeSection === 'requester' && (
+          <div className="space-y-4">
+            {/* Part Requester System Teal Header Banner */}
+            <div className="bg-[#0097a7] text-white rounded-xl px-4 sm:px-5 h-13 flex items-center justify-between gap-4 shadow-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <PackageCheck className="w-5 h-5 shrink-0" />
+                <h2 className="text-sm sm:text-base font-bold tracking-tight whitespace-nowrap truncate">
+                  WMS - PART REQUESTER SYSTEM
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-4 text-xs font-medium shrink-0">
+                <span className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <ClipboardList className="w-3.5 h-3.5 opacity-90" />
+                  Today:
+                  <strong className="font-mono tabular-nums">{requestsToday}</strong>
+                </span>
+                <span className="hidden sm:inline text-white/40">|</span>
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  Low Stock:
+                  <strong className="font-mono tabular-nums px-1.5 py-0.5 rounded bg-white/15">
+                    {lowStockCount}
+                  </strong>
+                </span>
+              </div>
+            </div>
+
+            {/* Part Requester Navigation Sub-Tabs */}
+            <nav
+              className="bg-white border border-slate-200 rounded-lg px-2 pt-2 shadow-xs flex items-center gap-1 overflow-x-auto"
+              aria-label="Part requester navigation"
+            >
+              <button
+                type="button"
+                onClick={() => setActiveTab('request')}
+                className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  activeTab === 'request'
+                    ? 'border-[#0097a7] text-[#00838f]'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                REQUEST FORM
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('history')}
+                className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  activeTab === 'history'
+                    ? 'border-[#0097a7] text-[#00838f]'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                HISTORY
+                <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                  ({history.length})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('inventory')}
+                className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                  activeTab === 'inventory'
+                    ? 'border-[#0097a7] text-[#00838f]'
+                    : 'border-transparent text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Boxes className="w-3.5 h-3.5" />
+                INVENTORY OVERVIEW
+              </button>
+            </nav>
+
+            {activeTab === 'request' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 lg:grid-cols-12 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_250px] gap-4 items-stretch">
+                  <div className="lg:col-span-6 xl:col-span-1 flex flex-col min-w-0">
+                    <ItemSearchPanel
+                      parts={parts}
+                      selectedPartId={selectedPart?.id ?? null}
+                      onSelectPart={(part) => setSelectedPartId(part.id)}
+                    />
+                  </div>
+                  <div className="lg:col-span-6 xl:col-span-1 flex flex-col min-w-0">
+                    <ItemDetailsPanel
+                      part={selectedPart}
+                      partPhotoUrl={selectedPart ? partPhotos[selectedPart.id] : undefined}
+                      onAddToCart={handleAddToCart}
+                      onUploadPartPhoto={handleUploadPartPhoto}
+                      onWarn={(title, description) => pushToast('warning', title, description)}
+                    />
+                  </div>
+                  <div className="lg:col-span-12 xl:col-span-1 flex flex-col min-w-0">
+                    <ProfilePanel
+                      profile={profile}
+                      authEmail={firebaseUser?.email ?? null}
+                      isSignedIn={Boolean(firebaseUser)}
+                      isAdmin={isAdmin}
+                      firebaseConnected={firebaseConnected}
+                      onSignIn={handleSignIn}
+                      onSignOut={handleSignOut}
+                      onSaveProfile={handleSaveProfile}
+                      onUploadAvatar={handleUploadAvatar}
+                    />
+                  </div>
+                </div>
+
+                <CartPanel
+                  items={cart}
+                  selectedIds={selectedCartIds}
+                  onToggleRow={handleToggleCartRow}
+                  onToggleAll={handleToggleCartAll}
+                  onDeleteSelected={handleDeleteSelected}
+                  onSubmitRequest={handleSubmitRequest}
+                  onCancelOrLogout={() => setShowCancelModal(true)}
+                  submitting={submittingRequest}
+                />
+              </div>
+            )}
+
+            {activeTab === 'history' && (
+              <HistoryTab
+                requests={history}
+                isAdmin={isAdmin}
+                isSignedIn={Boolean(firebaseUser)}
+                onLoadRequestDetails={handleLoadRequestDetails}
+                onUpdateStatus={handleUpdateRequestStatus}
+                onUploadAttachment={handleUploadRequestAttachment}
+              />
+            )}
+
+            {activeTab === 'inventory' && (
+              <InventoryTab
+                parts={parts}
+                partPhotos={partPhotos}
+                requests={history}
+                isSignedIn={Boolean(firebaseUser)}
+                isAdmin={isAdmin}
+                firestoreSeeded={firestoreSeeded}
+                onAdjustStock={handleAdjustStock}
+                onAddPart={handleAddPart}
+                onUploadPartPhoto={handleUploadPartPhoto}
+                onSeedFirestore={handleSeedFirestore}
+              />
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Floating copyright footer */}
+      <footer className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-1.5rem)] px-4 py-1.5 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-full shadow-md text-[11px] sm:text-xs text-slate-600 whitespace-nowrap truncate">
+        &copy; {new Date().getFullYear()} <strong className="text-slate-800">PT Sepuh Trismatek Nusa</strong>. All rights reserved.
+      </footer>
+
+      <ConfirmModal
+        open={showCancelModal}
+        title="Cancel Request or Logout"
+        message={
+          firebaseUser
+            ? 'Clear all items from the current cart, or sign out of your Firebase session?'
+            : 'Clear all items currently queued in your Material/Part cart and reset the form?'
+        }
+        confirmLabel="Clear Cart"
+        secondaryLabel={firebaseUser ? 'Sign Out' : undefined}
+        tone="amber"
+        onConfirm={() => {
+          setCart([]);
+          setSelectedCartIds([]);
+          setShowCancelModal(false);
+          pushToast('info', 'Cart cleared', 'Material request form has been reset.');
+        }}
+        onSecondary={
+          firebaseUser
+            ? async () => {
+                setShowCancelModal(false);
+                await handleSignOut();
+              }
+            : undefined
+        }
+        onCancel={() => setShowCancelModal(false)}
+      />
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+    </div>
+  );
+}

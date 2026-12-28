@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "Part": {
+      "title": "Part",
+      "description": "Warehouse spare part or assembly SKU catalog record (compact, no image blobs).",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["pt-stn"] },
+        "itemCode": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[A-Za-z0-9_-]+$" },
+        "itemName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "mainLevel": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "level1": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "level2": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "level3": { "type": "string", "maxLength": 60 },
+        "colors": { "type": "array", "description": "Available color codes (max 10)." },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "currentStock": { "type": "number" },
+        "minStock": { "type": "number" },
+        "defaultLocation": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "defaultFactory": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "hasPhoto": { "type": "boolean" },
+        "iconKey": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": [
+        "orgId",
+        "itemCode",
+        "itemName",
+        "mainLevel",
+        "level1",
+        "level2",
+        "level3",
+        "colors",
+        "unit",
+        "currentStock",
+        "minStock",
+        "defaultLocation",
+        "defaultFactory",
+        "hasPhoto",
+        "iconKey",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "PartAsset": {
+      "title": "PartAsset",
+      "description": "Compressed image or thumbnail stored separately from Part catalog docs.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["pt-stn"] },
+        "partId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "itemCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 250000 },
+        "sizeBytes": { "type": "number" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "partId", "itemCode", "fileName", "mimeType", "dataUrl", "sizeBytes", "uploadedBy", "uploadedAt"]
+    },
+    "MaterialRequest": {
+      "title": "MaterialRequest",
+      "description": "Submitted warehouse part request header record.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 3, "maxLength": 60, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requesterEmail": { "type": "string", "maxLength": 160 },
+        "requesterHrmid": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requesterDept": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "warehouseLocation": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "factoryArea": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "totalItems": { "type": "number" },
+        "totalQuantity": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending", "Approved", "Issued", "Rejected"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId",
+        "requesterUid",
+        "requesterEmail",
+        "requesterHrmid",
+        "requesterName",
+        "requesterDept",
+        "warehouseLocation",
+        "factoryArea",
+        "totalItems",
+        "totalQuantity",
+        "status",
+        "notes",
+        "dateKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RequestLineItem": {
+      "title": "RequestLineItem",
+      "description": "Individual part line item inside a MaterialRequest subcollection.",
+      "type": "object",
+      "properties": {
+        "partId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "itemCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "itemName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "itemColor": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "factoryArea": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "warehouseLocation": { "type": "string", "minLength": 1, "maxLength": 100 }
+      },
+      "required": ["partId", "itemCode", "itemName", "itemColor", "quantity", "unit", "reason", "factoryArea", "warehouseLocation"]
+    },
+    "RequestFile": {
+      "title": "RequestFile",
+      "description": "Supporting photo or document attached to a MaterialRequest.",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain"] },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 250000 },
+        "sizeBytes": { "type": "number" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fileName", "mimeType", "dataUrl", "sizeBytes", "uploadedBy", "uploadedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private employee profile and optional avatar thumbnail for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hrmid": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoDataUrl": { "type": "string", "maxLength": 180000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "hrmid", "fullName", "department", "photoDataUrl", "updatedAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Audit log entry for Stock In, Stock Out, or Request deduction.",
+      "type": "object",
+      "properties": {
+        "partId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "itemCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "type": { "type": "string", "enum": ["IN", "OUT", "REQUEST"] },
+        "quantityDelta": { "type": "number" },
+        "previousStock": { "type": "number" },
+        "newStock": { "type": "number" },
+        "note": { "type": "string", "maxLength": 240 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["partId", "itemCode", "type", "quantityDelta", "previousStock", "newStock", "note", "actorUid", "actorName", "createdAt"]
+    },
+    "SeedMeta": {
+      "title": "SeedMeta",
+      "description": "Sentinel flag recording that catalog seed completed once.",
+      "type": "object",
+      "properties": {
+        "seeded": { "type": "boolean" },
+        "count": { "type": "number" },
+        "seededBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "seededAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seeded", "count", "seededBy", "seededAt"]
+    }
+  },
+  "firestore": {
+    "/parts/{partId}": {
+      "schema": { "$ref": "#/entities/Part" },
+      "description": "Shared warehouse catalog and stock quantities."
+    },
+    "/partAssets/{partId}": {
+      "schema": { "$ref": "#/entities/PartAsset" },
+      "description": "Uploaded part image thumbnails kept outside core inventory documents."
+    },
+    "/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/MaterialRequest" },
+      "description": "Submitted material requests scoped to requesterUid or admin."
+    },
+    "/requests/{requestId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/RequestLineItem" },
+      "description": "Line items belonging to a material request."
+    },
+    "/requests/{requestId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/RequestFile" },
+      "description": "Supporting documents or photos attached to a material request."
+    },
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private employee profile and avatar thumbnail for the owning user."
+    },
+    "/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Inventory movement ledger entries."
+    },
+    "/appMeta/{docId}": {
+      "schema": { "$ref": "#/entities/SeedMeta" },
+      "description": "One-time seeding sentinel document."
+    }
+  }
+}

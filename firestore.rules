@@ -1,0 +1,404 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Helpers ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'mamad.ismanto@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    // ---- Entity Validation Blueprints (no resource/diff inside helpers) ----
+    function isValidPart(data) {
+      return data.orgId is string && data.orgId == 'pt-stn'
+        && isNonEmptyString(data.itemCode, 2, 40) && data.itemCode.matches('^[A-Za-z0-9_\\-]+$')
+        && isNonEmptyString(data.itemName, 2, 160)
+        && isNonEmptyString(data.mainLevel, 1, 20)
+        && isNonEmptyString(data.level1, 1, 60)
+        && isNonEmptyString(data.level2, 1, 60)
+        && isBoundedString(data.level3, 60)
+        && data.colors is list && data.colors.size() >= 1 && data.colors.size() <= 10 && data.colors[0] is string && data.colors[0].size() <= 40
+        && isNonEmptyString(data.unit, 1, 20)
+        && data.currentStock is number && data.currentStock >= 0 && data.currentStock <= 1000000
+        && data.minStock is number && data.minStock >= 0 && data.minStock <= 1000000
+        && isNonEmptyString(data.defaultLocation, 1, 80)
+        && isNonEmptyString(data.defaultFactory, 1, 40)
+        && data.hasPhoto is bool
+        && isBoundedString(data.iconKey, 40)
+        && data.updatedAt is timestamp
+        && isNonEmptyString(data.updatedBy, 1, 128);
+    }
+
+    function isValidPartAsset(data) {
+      return data.orgId is string && data.orgId == 'pt-stn'
+        && isValidId(data.partId)
+        && isNonEmptyString(data.itemCode, 2, 40)
+        && isNonEmptyString(data.fileName, 1, 140)
+        && data.mimeType is string && data.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+        && isNonEmptyString(data.dataUrl, 20, 250000)
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 250000
+        && isNonEmptyString(data.uploadedBy, 1, 128)
+        && data.uploadedAt is timestamp;
+    }
+
+    function isValidRequest(data) {
+      return data.requestId is string && data.requestId.size() >= 3 && data.requestId.size() <= 60 && data.requestId.matches('^[a-zA-Z0-9_\\-]+$')
+        && isNonEmptyString(data.requesterUid, 1, 128)
+        && isBoundedString(data.requesterEmail, 160)
+        && isNonEmptyString(data.requesterHrmid, 1, 40)
+        && isNonEmptyString(data.requesterName, 1, 120)
+        && isNonEmptyString(data.requesterDept, 1, 80)
+        && isNonEmptyString(data.warehouseLocation, 1, 100)
+        && isNonEmptyString(data.factoryArea, 1, 60)
+        && data.totalItems is number && data.totalItems >= 1 && data.totalItems <= 200
+        && data.totalQuantity is number && data.totalQuantity >= 1 && data.totalQuantity <= 100000
+        && data.status is string && data.status in ['Pending', 'Approved', 'Issued', 'Rejected']
+        && isBoundedString(data.notes, 500)
+        && isNonEmptyString(data.dateKey, 8, 16)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRequestItem(data) {
+      return isValidId(data.partId)
+        && isNonEmptyString(data.itemCode, 2, 40)
+        && isNonEmptyString(data.itemName, 2, 160)
+        && isNonEmptyString(data.itemColor, 1, 40)
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 100000
+        && isNonEmptyString(data.unit, 1, 20)
+        && isNonEmptyString(data.reason, 1, 240)
+        && isNonEmptyString(data.factoryArea, 1, 60)
+        && isNonEmptyString(data.warehouseLocation, 1, 100);
+    }
+
+    function isValidRequestFile(data) {
+      return isNonEmptyString(data.fileName, 1, 140)
+        && data.mimeType is string && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'text/plain']
+        && isNonEmptyString(data.dataUrl, 20, 250000)
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 250000
+        && isNonEmptyString(data.uploadedBy, 1, 128)
+        && data.uploadedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return isNonEmptyString(data.uid, 1, 128)
+        && isNonEmptyString(data.hrmid, 1, 40)
+        && isNonEmptyString(data.fullName, 1, 120)
+        && isNonEmptyString(data.department, 1, 80)
+        && isBoundedString(data.photoDataUrl, 180000)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStockMovement(data) {
+      return isValidId(data.partId)
+        && isNonEmptyString(data.itemCode, 2, 40)
+        && data.type is string && data.type in ['IN', 'OUT', 'REQUEST']
+        && data.quantityDelta is number && data.quantityDelta >= -100000 && data.quantityDelta <= 100000
+        && data.previousStock is number && data.previousStock >= 0 && data.previousStock <= 1000000
+        && data.newStock is number && data.newStock >= 0 && data.newStock <= 1000000
+        && data.newStock == data.previousStock + data.quantityDelta
+        && isBoundedString(data.note, 240)
+        && isNonEmptyString(data.actorUid, 1, 128)
+        && isNonEmptyString(data.actorName, 1, 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSeedMeta(data) {
+      return data.seeded is bool
+        && data.count is number && data.count >= 0 && data.count <= 500
+        && isNonEmptyString(data.seededBy, 1, 128)
+        && data.seededAt is timestamp;
+    }
+
+    // ---- Startup connectivity check (read-only) ----
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // ---- Admins registry (read own doc only; managed via Firebase Console) ----
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list, write: if false;
+    }
+
+    // ---- One-time seeding sentinel ----
+    match /appMeta/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if false;
+      allow create: if isValidId(docId)
+        && isVerified()
+        && isValidSeedMeta(incoming())
+        && incoming().keys().hasAll(['seeded', 'count', 'seededBy', 'seededAt'])
+        && incoming().keys().hasOnly(['seeded', 'count', 'seededBy', 'seededAt'])
+        && incoming().seededBy == request.auth.uid
+        && incoming().seededAt == request.time
+        && isAdmin();
+      allow update: if isValidId(docId)
+        && isVerified()
+        && isValidSeedMeta(incoming())
+        && isAdmin()
+        && incoming().seededAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'count', 'seededBy', 'seededAt']);
+      allow delete: if false;
+    }
+
+    // ---- Warehouse Parts Catalog (org-scoped public read; authenticated writes) ----
+    match /parts/{partId} {
+      allow get: if isValidId(partId) && existing().orgId == 'pt-stn';
+      allow list: if existing().orgId == 'pt-stn';
+
+      allow create: if isValidId(partId)
+        && isVerified()
+        && isValidPart(incoming())
+        && incoming().keys().hasAll([
+          'orgId', 'itemCode', 'itemName', 'mainLevel', 'level1', 'level2', 'level3',
+          'colors', 'unit', 'currentStock', 'minStock', 'defaultLocation', 'defaultFactory',
+          'hasPhoto', 'iconKey', 'updatedAt', 'updatedBy'
+        ])
+        && incoming().keys().hasOnly([
+          'orgId', 'itemCode', 'itemName', 'mainLevel', 'level1', 'level2', 'level3',
+          'colors', 'unit', 'currentStock', 'minStock', 'defaultLocation', 'defaultFactory',
+          'hasPhoto', 'iconKey', 'updatedAt', 'updatedBy'
+        ])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isValidId(partId)
+        && isVerified()
+        && isValidPart(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin can modify stock levels and catalog metadata
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'itemCode', 'itemName', 'mainLevel', 'level1', 'level2', 'level3',
+            'colors', 'unit', 'currentStock', 'minStock', 'defaultLocation', 'defaultFactory',
+            'hasPhoto', 'iconKey', 'updatedAt', 'updatedBy'
+          ]))
+          // Tier 2: Verified requester can only deduct stock during cart submission
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentStock', 'updatedAt', 'updatedBy'])
+            && incoming().currentStock < existing().currentStock
+            && incoming().currentStock >= 0
+          )
+        );
+
+      allow delete: if isValidId(partId) && isAdmin();
+    }
+
+    // ---- Separate Part Photo Assets (org-scoped public read; authenticated writes) ----
+    match /partAssets/{partId} {
+      allow get: if isValidId(partId) && existing().orgId == 'pt-stn';
+      allow list: if existing().orgId == 'pt-stn';
+
+      allow create: if isValidId(partId)
+        && isVerified()
+        && isValidPartAsset(incoming())
+        && incoming().keys().hasAll(['orgId', 'partId', 'itemCode', 'fileName', 'mimeType', 'dataUrl', 'sizeBytes', 'uploadedBy', 'uploadedAt'])
+        && incoming().keys().hasOnly(['orgId', 'partId', 'itemCode', 'fileName', 'mimeType', 'dataUrl', 'sizeBytes', 'uploadedBy', 'uploadedAt'])
+        && incoming().partId == partId
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().uploadedAt == request.time
+        && exists(/databases/$(database)/documents/parts/$(partId));
+
+      allow update: if isValidId(partId)
+        && isVerified()
+        && isValidPartAsset(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().partId == existing().partId
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().uploadedAt == request.time
+        && (isAdmin() || existing().uploadedBy == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fileName', 'mimeType', 'dataUrl', 'sizeBytes', 'uploadedBy', 'uploadedAt']);
+
+      allow delete: if isValidId(partId) && isAdmin();
+    }
+
+    // ---- Material Requests (PII-isolated to owner or admin) ----
+    match /requests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (existing().requesterUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().requesterUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(requestId)
+        && isVerified()
+        && isValidRequest(incoming())
+        && incoming().keys().hasAll([
+          'requestId', 'requesterUid', 'requesterEmail', 'requesterHrmid', 'requesterName',
+          'requesterDept', 'warehouseLocation', 'factoryArea', 'totalItems', 'totalQuantity',
+          'status', 'notes', 'dateKey', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'requestId', 'requesterUid', 'requesterEmail', 'requesterHrmid', 'requesterName',
+          'requesterDept', 'warehouseLocation', 'factoryArea', 'totalItems', 'totalQuantity',
+          'status', 'notes', 'dateKey', 'createdAt', 'updatedAt'
+        ])
+        && incoming().requestId == requestId
+        && incoming().requesterUid == request.auth.uid
+        && (incoming().requesterEmail == request.auth.token.email || incoming().requesterEmail == '')
+        && incoming().status == 'Pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId)
+        && isVerified()
+        && isValidRequest(incoming())
+        && incoming().requestId == existing().requestId
+        && incoming().requesterUid == existing().requesterUid
+        && incoming().requesterEmail == existing().requesterEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin can transition any status or update notes
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt']))
+          // Tier 2: Requester can update notes only while Pending (terminal states locked)
+          || (
+            existing().requesterUid == request.auth.uid
+            && existing().status == 'Pending'
+            && incoming().status == 'Pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(requestId) && isAdmin();
+
+      // Subcollection: Request Line Items (Master Gate checks parent request)
+      match /items/{itemId} {
+        allow get: if isValidId(requestId) && isValidId(itemId) && isSignedIn() && (
+          get(/databases/$(database)/documents/requests/$(requestId)).data.requesterUid == request.auth.uid || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          get(/databases/$(database)/documents/requests/$(requestId)).data.requesterUid == request.auth.uid || isAdmin()
+        );
+        allow create: if isValidId(requestId) && isValidId(itemId)
+          && isVerified()
+          && isValidRequestItem(incoming())
+          && incoming().keys().hasAll(['partId', 'itemCode', 'itemName', 'itemColor', 'quantity', 'unit', 'reason', 'factoryArea', 'warehouseLocation'])
+          && incoming().keys().hasOnly(['partId', 'itemCode', 'itemName', 'itemColor', 'quantity', 'unit', 'reason', 'factoryArea', 'warehouseLocation'])
+          && existsAfter(/databases/$(database)/documents/requests/$(requestId))
+          && getAfter(/databases/$(database)/documents/requests/$(requestId)).data.requesterUid == request.auth.uid
+          && getAfter(/databases/$(database)/documents/requests/$(requestId)).data.status == 'Pending';
+        allow update, delete: if false;
+      }
+
+      // Subcollection: Request Attachments / Photos (Master Gate checks parent request)
+      match /files/{fileId} {
+        allow get: if isValidId(requestId) && isValidId(fileId) && isSignedIn() && (
+          get(/databases/$(database)/documents/requests/$(requestId)).data.requesterUid == request.auth.uid || isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          get(/databases/$(database)/documents/requests/$(requestId)).data.requesterUid == request.auth.uid || isAdmin()
+        );
+        allow create: if isValidId(requestId) && isValidId(fileId)
+          && isVerified()
+          && isValidRequestFile(incoming())
+          && incoming().keys().hasAll(['fileName', 'mimeType', 'dataUrl', 'sizeBytes', 'uploadedBy', 'uploadedAt'])
+          && incoming().keys().hasOnly(['fileName', 'mimeType', 'dataUrl', 'sizeBytes', 'uploadedBy', 'uploadedAt'])
+          && incoming().uploadedBy == request.auth.uid
+          && incoming().uploadedAt == request.time
+          && exists(/databases/$(database)/documents/requests/$(requestId))
+          && (
+            get(/databases/$(database)/documents/requests/$(requestId)).data.requesterUid == request.auth.uid
+            || isAdmin()
+          );
+        allow update: if false;
+        allow delete: if isValidId(requestId) && isValidId(fileId) && (
+          isAdmin() || (
+            isVerified()
+            && existing().uploadedBy == request.auth.uid
+            && get(/databases/$(database)/documents/requests/$(requestId)).data.status == 'Pending'
+          )
+        );
+      }
+    }
+
+    // ---- Private User Profile (Split Collection / Owner-Only PII) ----
+    match /users/{userId}/profile/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isValidId(userId) && isValidId(docId)
+        && isVerified()
+        && isOwner(userId)
+        && docId == 'info'
+        && isValidUserProfile(incoming())
+        && incoming().keys().hasAll(['uid', 'hrmid', 'fullName', 'department', 'photoDataUrl', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'hrmid', 'fullName', 'department', 'photoDataUrl', 'updatedAt'])
+        && incoming().uid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) && isValidId(docId)
+        && isVerified()
+        && isOwner(userId)
+        && docId == 'info'
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['hrmid', 'fullName', 'department', 'photoDataUrl', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // ---- Stock Movement Ledger ----
+    match /stockMovements/{movementId} {
+      allow get: if isValidId(movementId) && isSignedIn() && (existing().actorUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().actorUid == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(movementId)
+        && isVerified()
+        && isValidStockMovement(incoming())
+        && incoming().keys().hasAll(['partId', 'itemCode', 'type', 'quantityDelta', 'previousStock', 'newStock', 'note', 'actorUid', 'actorName', 'createdAt'])
+        && incoming().keys().hasOnly(['partId', 'itemCode', 'type', 'quantityDelta', 'previousStock', 'newStock', 'note', 'actorUid', 'actorName', 'createdAt'])
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/parts/$(incoming().partId))
+        && (isAdmin() || (incoming().type == 'REQUEST' && incoming().quantityDelta < 0));
+
+      allow update, delete: if false;
+    }
+  }
+}

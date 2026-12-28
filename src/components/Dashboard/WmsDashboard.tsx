@@ -1,0 +1,359 @@
+import {
+  ArrowDown,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpRight,
+  ClipboardList,
+  Package,
+} from 'lucide-react';
+import { getRackStats } from '../../data/warehouseLayout';
+import { MaterialRequest, PartRecord, RackStatus, TopNavSection } from '../../types/wms';
+import { LowStockMeter, ProgressHistogram, Sparkline } from './Sparkline';
+import { WarehouseIllustration } from './WarehouseIllustration';
+import { WarehouseLayoutGrid } from './WarehouseLayoutGrid';
+
+interface WmsDashboardProps {
+  parts: PartRecord[];
+  requests: MaterialRequest[];
+  rackMap: Record<string, RackStatus>;
+  onNavigate: (section: TopNavSection) => void;
+  onUpdateRackStatus: (slotKey: string, status: RackStatus) => void;
+  onRequestPart: (part: PartRecord) => void;
+}
+
+export function WmsDashboard({
+  parts,
+  requests,
+  rackMap,
+  onNavigate,
+  onUpdateRackStatus,
+  onRequestPart,
+}: WmsDashboardProps) {
+  const totalStockUnits = parts.reduce((acc, p) => acc + p.currentStock, 0);
+  const lowStockCount = parts.filter((p) => p.currentStock <= p.minStock).length;
+  const totalCheckoutUnits = requests.reduce((acc, r) => acc + r.totalQuantity, 0);
+  const pendingRequests = requests.filter((r) => r.status === 'Pending').length;
+  const dispatchedUnits = requests
+    .filter((r) => r.status === 'Issued' || r.status === 'Approved')
+    .reduce((acc, r) => acc + r.totalQuantity, 0);
+  const totalCheckInUnits = parts.reduce((acc, p) => acc + p.minStock * 2 + p.currentStock, 0);
+
+  const rackStats = getRackStats(rackMap);
+
+  const stockSeries = [18, 22, 19, 28, 24, 32, 27, 36, 30, 38];
+  const checkoutSeries = [12, 18, 15, 22, 26, 23, 29, 25, 34, 31];
+  const checkinSeries = [20, 25, 22, 31, 29, 36, 32, 41, 35, 38];
+
+  return (
+    <div className="space-y-4">
+      {/* Upper Band: Headline + KPI Cards flanking Isometric Warehouse */}
+      <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)_260px] gap-4 items-stretch">
+        {/* Left Column: Title + 2 KPI Cards */}
+        <div className="flex flex-col gap-3 min-w-0">
+          <div className="pb-1">
+            <h1 className="text-2xl sm:text-[26px] font-semibold leading-tight tracking-tight text-stone-900">
+              Warehouse Management System (WMS)
+            </h1>
+            <p className="text-xs text-stone-500 mt-1.5 leading-relaxed">
+              A smart system for faster, simpler warehouse operations and part requests.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('requester')}
+              className="mt-3 h-8 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-[#0097a7] hover:bg-[#00838f] rounded-lg transition-colors whitespace-nowrap shadow-xs"
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              Open Part Requester
+            </button>
+          </div>
+
+          {/* Product Stock Card */}
+          <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="w-7 h-7 rounded-full bg-[#ff6b35] text-white flex items-center justify-center shrink-0">
+                <Package className="w-3.5 h-3.5" />
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('products')}
+                className="p-1 text-stone-400 hover:text-stone-800 rounded transition-colors"
+                title="View Products"
+                aria-label="Open Products"
+              >
+                <ArrowUpRight className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <p className="text-xs text-stone-500">Product Stock</p>
+              <div className="flex items-end justify-between gap-2 mt-0.5">
+                <p className="text-xl font-semibold font-mono tabular-nums text-stone-900">
+                  {totalStockUnits.toLocaleString()}{' '}
+                  <span className="text-xs font-sans font-normal text-stone-500">Units</span>
+                </p>
+                <Sparkline values={stockSeries} className="w-20 h-9 shrink-0" />
+              </div>
+              <p className="text-[11px] text-stone-500 mt-1.5">
+                <span className="text-emerald-700 font-semibold font-mono tabular-nums">
+                  {parts.length} SKUs
+                </span>{' '}
+                · active inventory
+              </p>
+            </div>
+          </div>
+
+          {/* Total Checkout Card */}
+          <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="w-7 h-7 rounded-full bg-[#ff6b35] text-white flex items-center justify-center shrink-0">
+                <ArrowUp className="w-3.5 h-3.5" />
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('history')}
+                className="p-1 text-stone-400 hover:text-stone-800 rounded transition-colors"
+                title="View Request History"
+                aria-label="Open History"
+              >
+                <ArrowUpRight className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <p className="text-xs text-stone-500">Total Checkout</p>
+              <div className="flex items-end justify-between gap-2 mt-0.5">
+                <p className="text-xl font-semibold font-mono tabular-nums text-stone-900">
+                  {totalCheckoutUnits.toLocaleString()}
+                </p>
+                <Sparkline values={checkoutSeries} stroke="#f97316" className="w-20 h-9 shrink-0" />
+              </div>
+              <p className="text-[11px] text-stone-500 mt-1.5">
+                <span className="text-emerald-700 font-semibold font-mono tabular-nums">
+                  {requests.length} req
+                </span>{' '}
+                · submitted requests
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Center Stage: Architectural Isometric Warehouse */}
+        <div className="flex items-center justify-center min-h-[260px] lg:min-h-0 px-2">
+          <WarehouseIllustration />
+        </div>
+
+        {/* Right Column: Check-in & Low Stock Cards */}
+        <div className="flex flex-col justify-center gap-3 min-w-0">
+          {/* Total Check-in Card */}
+          <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="w-7 h-7 rounded-full bg-[#ff6b35] text-white flex items-center justify-center shrink-0">
+                <ArrowDown className="w-3.5 h-3.5" />
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate('products')}
+                className="p-1 text-stone-400 hover:text-stone-800 rounded transition-colors"
+                title="View Products"
+                aria-label="Open Inventory Stock In"
+              >
+                <ArrowUpRight className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <p className="text-xs text-stone-500">Total Capacity</p>
+              <div className="flex items-end justify-between gap-2 mt-0.5">
+                <p className="text-xl font-semibold font-mono tabular-nums text-stone-900">
+                  {totalCheckInUnits.toLocaleString()}
+                </p>
+                <Sparkline values={checkinSeries} className="w-20 h-9 shrink-0" />
+              </div>
+              <p className="text-[11px] text-stone-500 mt-1.5">
+                <span className="text-emerald-700 font-semibold font-mono tabular-nums">
+                  {rackStats.total} bins
+                </span>{' '}
+                · mapped storage slots
+              </p>
+            </div>
+          </div>
+
+          {/* Low Stock Item Card */}
+          <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-medium text-stone-600">Low Stock Item</p>
+              <button
+                type="button"
+                onClick={() => onNavigate('products')}
+                className="p-1 text-stone-400 hover:text-stone-800 rounded transition-colors"
+                title="Inspect Low Stock"
+                aria-label="Open Low Stock Items"
+              >
+                <ArrowUpRight className="w-4 h-4" />
+              </button>
+            </div>
+            <div>
+              <p className="text-xl font-semibold font-mono tabular-nums text-stone-900">
+                {lowStockCount}{' '}
+                <span className="text-xs font-sans font-normal text-stone-500">
+                  {lowStockCount === 1 ? 'Product' : 'Products'}
+                </span>
+              </p>
+              <p className="text-[11px] text-stone-500 mt-0.5">At or below min threshold</p>
+            </div>
+            <LowStockMeter value={lowStockCount} max={Math.max(16, parts.length)} />
+          </div>
+        </div>
+      </div>
+
+      {/* Lower Band: Summary Progress + Warehouse Summary + Interactive Warehouse Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 xl:grid-cols-[235px_225px_minmax(0,1fr)] gap-4 items-stretch">
+        {/* Summary Progress Card */}
+        <section className="lg:col-span-5 xl:col-span-1 bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-4">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-stone-900">Summary progress</h2>
+              <button
+                type="button"
+                onClick={() => onNavigate('storage')}
+                className="p-1 text-stone-400 hover:text-stone-800 rounded"
+                aria-label="Open Storage Layout"
+              >
+                <ArrowUpRight className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-stone-600 flex-wrap">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#ff6b35]" /> Full
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-400" /> Not Full
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-stone-200 border border-stone-300" />{' '}
+                Empty
+              </span>
+            </div>
+          </div>
+
+          <ProgressHistogram
+            emptyPct={rackStats.emptyPct}
+            fullPct={rackStats.fullPct}
+            partialPct={rackStats.partialPct}
+          />
+        </section>
+
+        {/* Warehouse Summary Card */}
+        <section className="lg:col-span-7 xl:col-span-1 bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-stone-900 mb-3">Warehouse Summary</h2>
+            <dl className="space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-stone-500">Pending requests</dt>
+                <dd className="font-mono tabular-nums font-medium text-stone-900">
+                  {pendingRequests}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-stone-500">Items dispatched</dt>
+                <dd className="font-mono tabular-nums font-medium text-stone-900">
+                  {dispatchedUnits}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-stone-500">Low stock alerts</dt>
+                <dd className="font-mono tabular-nums font-medium text-[#ea580c]">
+                  {lowStockCount}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-stone-500">Inventory products</dt>
+                <dd>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('products')}
+                    className="text-[#00838f] font-medium hover:underline"
+                  >
+                    View
+                  </button>
+                </dd>
+              </div>
+
+              <div className="border-t border-stone-100 my-2 pt-2 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-stone-500">Zones</dt>
+                  <dd className="font-mono tabular-nums font-medium text-stone-900">3</dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-stone-500">Lines</dt>
+                  <dd className="font-mono tabular-nums font-medium text-stone-900">24</dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-stone-500">Total units</dt>
+                  <dd className="font-mono tabular-nums font-medium text-stone-900">
+                    {totalStockUnits.toLocaleString()}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-stone-500">Available spaces</dt>
+                  <dd className="font-mono tabular-nums font-medium text-stone-900">
+                    {rackStats.empty}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-stone-500">Locations used</dt>
+                  <dd className="font-mono tabular-nums font-medium text-stone-900">
+                    {rackStats.used}
+                  </dd>
+                </div>
+              </div>
+            </dl>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('storage')}
+            className="pt-2 border-t border-stone-100 flex items-center justify-between text-xs font-semibold text-stone-800 hover:text-[#ea580c] transition-colors"
+          >
+            <span>View All</span>
+            <span className="w-6 h-6 rounded-full bg-[#ff6b35] text-white flex items-center justify-center">
+              <ArrowRight className="w-3.5 h-3.5" />
+            </span>
+          </button>
+        </section>
+
+        {/* Warehouse Layout Matrix Card */}
+        <section className="lg:col-span-12 xl:col-span-1 bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs min-w-0 flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-stone-900">Warehouse layout</h2>
+              <p className="text-[11px] text-stone-500">
+                Click any rack slot to inspect its assigned part or update occupancy.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-[11px] text-stone-600">
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span className="w-4 h-1 rounded-full bg-[#ff6b35]" /> Rack is Full
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span className="w-4 h-1 rounded-full bg-stone-200 border border-stone-300" /> Empty
+                Rack
+              </span>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <span className="w-4 h-1 rounded-full bg-amber-400" /> Rack Not Full
+              </span>
+              <span className="font-mono text-stone-500 whitespace-nowrap">
+                <strong className="text-stone-800">L</strong> : Line
+              </span>
+            </div>
+          </div>
+
+          <WarehouseLayoutGrid
+            rackMap={rackMap}
+            parts={parts}
+            onUpdateRackStatus={onUpdateRackStatus}
+            onRequestPart={onRequestPart}
+            compact
+          />
+        </section>
+      </div>
+    </div>
+  );
+}

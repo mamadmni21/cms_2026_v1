@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-wms-teal: #0097a7;
+  --color-wms-teal-dark: #00838f;
+  --color-wms-teal-soft: #e0f7fa;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #f4f1ee;
+    color: #1c1917;
+  }
+
+  button,
+  select,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Smooth subtle scrollbars for dense data tables */
+.wms-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.wms-scroll::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+.wms-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.wms-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
