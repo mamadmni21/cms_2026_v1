@@ -1,30 +1,65 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowUpRight,
+  Award,
+  BarChart3,
+  Briefcase,
+  Calendar,
   Clock,
-  LogIn,
-  LogOut,
-  Plus,
-  Search,
-  Trash2,
+  CloudOff,
+  GraduationCap,
+  Receipt,
+  RefreshCw,
+  ShieldCheck,
   UserCheck,
   Users,
-  X,
+  Wallet,
 } from 'lucide-react';
 import {
-  DEPARTMENTS,
-  EmployeeStatus,
-  HrmAttendanceRecord,
-  HrmEmployee,
-} from '../../types/wms';
-import { ConfirmModal } from '../ConfirmModal';
+  enqueueOfflineMutation,
+  fetchHrmWorkspaceFromFirestore,
+  readLocalHrmWorkspace,
+  readOfflineQueue,
+  saveHrmWorkspaceToFirestore,
+  writeLocalHrmWorkspace,
+  writeOfflineQueue,
+} from '../../modules/hrm/data/hrmRepository';
+import { canAccessSubModule, deriveDefaultHrmRole } from '../../modules/hrm/domain/rbac';
+import {
+  CandidateRecord,
+  EmployeeContract,
+  ExtendedAttendanceMeta,
+  HrmRole,
+  HrmSubModule,
+  HrmWorkspaceState,
+  LeaveRequest,
+  OfflineMutation,
+  OkrRecord,
+  PayrollSettings,
+  ReimbursementClaim,
+} from '../../modules/hrm/domain/types';
+import { HrmAttendanceRecord, HrmEmployee } from '../../types/wms';
+import { AnalyticsSubModule } from './HRM/AnalyticsSubModule';
+import { AttendanceSubModule } from './HRM/AttendanceSubModule';
+import { CoreHrSubModule } from './HRM/CoreHrSubModule';
+import { LearningSubModule } from './HRM/LearningSubModule';
+import { LeaveSubModule } from './HRM/LeaveSubModule';
+import { PayrollSubModule } from './HRM/PayrollSubModule';
+import { PerformanceSubModule } from './HRM/PerformanceSubModule';
+import { RecruitmentSubModule } from './HRM/RecruitmentSubModule';
+import { ReimbursementSubModule } from './HRM/ReimbursementSubModule';
+import { SelfServiceSubModule } from './HRM/SelfServiceSubModule';
 
 interface HrmModuleProps {
   employees: HrmEmployee[];
   attendance: HrmAttendanceRecord[];
   isSignedIn: boolean;
+  isAdmin?: boolean;
   onSaveEmployee: (emp: HrmEmployee) => Promise<void>;
   onDeleteEmployee: (id: string) => Promise<void>;
   onSaveAttendance: (rec: HrmAttendanceRecord) => Promise<void>;
+  onNotify?: (type: 'success' | 'warning' | 'error' | 'info', title: string, desc?: string) => void;
 }
 
 const getTodayKey = () => {
@@ -34,565 +69,639 @@ const getTodayKey = () => {
   ).padStart(2, '0')}`;
 };
 
-const getNowTime = () => {
-  const d = new Date();
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-};
-
 export function HrmModule({
   employees,
   attendance,
   isSignedIn,
+  isAdmin = false,
   onSaveEmployee,
   onDeleteEmployee,
   onSaveAttendance,
+  onNotify,
 }: HrmModuleProps) {
-  const [subTab, setSubTab] = useState<'employees' | 'attendance'>('employees');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [deptFilter, setDeptFilter] = useState('ALL');
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<HrmEmployee | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [role, setRole] = useState<HrmRole>(() =>
+    deriveDefaultHrmRole(isAdmin, employees[0]?.department ?? '')
+  );
+  const [activeSub, setActiveSub] = useState<HrmSubModule>('hub');
+  const [workspace, setWorkspace] = useState<HrmWorkspaceState>(() => readLocalHrmWorkspace());
+  const [offlineQueue, setOfflineQueue] = useState<OfflineMutation[]>(() => readOfflineQueue());
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [syncing, setSyncing] = useState(false);
 
-  const [formHrmid, setFormHrmid] = useState('');
-  const [formName, setFormName] = useState('');
-  const [formDept, setFormDept] = useState<string>(DEPARTMENTS[0]);
-  const [formPosition, setFormPosition] = useState('');
-  const [formShift, setFormShift] = useState<HrmEmployee['shift']>('Office');
-  const [formStatus, setFormStatus] = useState<EmployeeStatus>('Active');
+  const notify = useCallback(
+    (type: 'success' | 'warning' | 'error' | 'info', title: string, desc?: string) => {
+      if (onNotify) onNotify(type, title, desc);
+    },
+    [onNotify]
+  );
 
-  const todayKey = getTodayKey();
+  // Sync role when admin state resolves
+  useEffect(() => {
+    if (isAdmin) setRole('Admin');
+  }, [isAdmin]);
 
-  const stats = useMemo(() => {
-    const active = employees.filter((e) => e.status === 'Active').length;
-    const onLeave = employees.filter((e) => e.status === 'On Leave').length;
-    const presentToday = attendance.filter(
-      (a) => a.dateKey === todayKey && (a.status === 'Present' || a.status === 'Late')
-    ).length;
-    return { total: employees.length, active, onLeave, presentToday };
-  }, [employees, attendance, todayKey]);
+  // Monitor online/offline transitions
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
-  const filteredEmployees = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return employees.filter((emp) => {
-      if (deptFilter !== 'ALL' && emp.department !== deptFilter) return false;
-      if (!q) return true;
-      return (
-        emp.hrmid.toLowerCase().includes(q) ||
-        emp.fullName.toLowerCase().includes(q) ||
-        emp.position.toLowerCase().includes(q) ||
-        emp.department.toLowerCase().includes(q)
-      );
-    });
-  }, [employees, searchQuery, deptFilter]);
-
-  const todayAttendanceMap = useMemo(() => {
-    const map = new Map<string, HrmAttendanceRecord>();
-    attendance
-      .filter((a) => a.dateKey === todayKey)
-      .forEach((rec) => map.set(rec.employeeId, rec));
-    return map;
-  }, [attendance, todayKey]);
-
-  const filteredAttendance = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return attendance
-      .filter((rec) => {
-        if (deptFilter !== 'ALL' && rec.department !== deptFilter) return false;
-        if (!q) return true;
-        return (
-          rec.hrmid.toLowerCase().includes(q) ||
-          rec.employeeName.toLowerCase().includes(q) ||
-          rec.department.toLowerCase().includes(q)
-        );
+  // Load extended HRM workspace from Firestore once signed in
+  useEffect(() => {
+    if (!isSignedIn) return;
+    let mounted = true;
+    void fetchHrmWorkspaceFromFirestore()
+      .then((remote) => {
+        if (!mounted || !remote) return;
+        setWorkspace(remote);
+        writeLocalHrmWorkspace(remote);
       })
-      .sort((a, b) => (a.dateKey < b.dateKey ? 1 : a.dateKey > b.dateKey ? -1 : 0));
-  }, [attendance, searchQuery, deptFilter]);
-
-  const handleCreateEmployee = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formHrmid.trim() || !formName.trim() || !formPosition.trim()) return;
-    setSaving(true);
-    try {
-      const cleanId = `EMP-${Date.now().toString(36).toUpperCase()}`;
-      await onSaveEmployee({
-        id: cleanId,
-        orgId: 'pt-stn',
-        hrmid: formHrmid.trim(),
-        fullName: formName.trim().toUpperCase(),
-        department: formDept,
-        position: formPosition.trim(),
-        shift: formShift,
-        status: formStatus,
-        updatedAt: new Date().toISOString(),
-        updatedBy: 'local',
+      .catch((err) => {
+        console.warn('HRM workspace remote load skipped:', err);
       });
-      setShowAddModal(false);
-      setFormHrmid('');
-      setFormName('');
-      setFormPosition('');
-      setFormShift('Office');
-      setFormStatus('Active');
+    return () => {
+      mounted = false;
+    };
+  }, [isSignedIn]);
+
+  // Persist workspace mutations locally + sync Firestore / offline queue
+  const commitWorkspace = useCallback(
+    async (
+      next: HrmWorkspaceState,
+      mutation?: Omit<OfflineMutation, 'status' | 'createdAt'>
+    ) => {
+      const stamped: HrmWorkspaceState = { ...next, updatedAt: new Date().toISOString() };
+      setWorkspace(stamped);
+      writeLocalHrmWorkspace(stamped);
+
+      if (!isSignedIn || !isOnline) {
+        if (mutation) {
+          setOfflineQueue((prev) => enqueueOfflineMutation(prev, mutation));
+        }
+        return;
+      }
+
+      try {
+        const res = await saveHrmWorkspaceToFirestore(stamped);
+        if (!res.synced && mutation) {
+          setOfflineQueue((prev) => enqueueOfflineMutation(prev, mutation));
+        }
+      } catch (err) {
+        console.warn('Queued HRM mutation offline:', err);
+        if (mutation) {
+          setOfflineQueue((prev) => enqueueOfflineMutation(prev, mutation));
+        }
+      }
+    },
+    [isSignedIn, isOnline]
+  );
+
+  const handleFlushQueue = async () => {
+    if (!isSignedIn || !isOnline) {
+      notify('warning', 'Tidak dapat sinkronisasi', 'Pastikan online dan login Google.');
+      return;
+    }
+    setSyncing(true);
+    try {
+      const res = await saveHrmWorkspaceToFirestore(workspace);
+      if (res.synced) {
+        setOfflineQueue([]);
+        writeOfflineQueue([]);
+        notify('success', 'Sinkronisasi berhasil', 'Semua antrean HRM tersimpan di Firestore.');
+      }
+    } catch (err) {
+      notify('error', 'Sinkronisasi gagal', err instanceof Error ? err.message : undefined);
     } finally {
-      setSaving(false);
+      setSyncing(false);
     }
   };
 
-  const handleQuickCheckIn = async (emp: HrmEmployee) => {
-    const existing = todayAttendanceMap.get(emp.id);
-    const nowTime = getNowTime();
-    const rec: HrmAttendanceRecord = {
-      id: existing?.id ?? `ATT-${todayKey}-${emp.hrmid}`,
-      orgId: 'pt-stn',
-      employeeId: emp.id,
-      hrmid: emp.hrmid,
-      employeeName: emp.fullName,
-      department: emp.department,
-      dateKey: todayKey,
-      checkInTime: existing?.checkInTime || nowTime,
-      checkOutTime: existing?.checkOutTime || '',
-      status: existing?.status === 'Late' ? 'Late' : nowTime > '08:15' ? 'Late' : 'Present',
-      createdBy: existing?.createdBy || 'local',
-      updatedAt: new Date().toISOString(),
+  const todayKey = getTodayKey();
+  const activeEmployee = employees[0] ?? null;
+
+  const kpis = useMemo(() => {
+    const presentToday = attendance.filter(
+      (a) => a.dateKey === todayKey && (a.status === 'Present' || a.status === 'Late')
+    ).length;
+    const pendingLeaves = workspace.leaveRequests.filter(
+      (l) => l.stage === 'Pending Manager' || l.stage === 'Pending HR'
+    ).length;
+    const pendingReimb = workspace.reimbursements.filter((r) => r.status === 'Pending').length;
+    return {
+      totalEmployees: employees.length,
+      presentToday,
+      pendingLeaves,
+      pendingReimb,
+      payrollStatus: workspace.payrollSettings.status,
     };
-    await onSaveAttendance(rec);
+  }, [employees.length, attendance, todayKey, workspace]);
+
+  const subModuleCards: Array<{
+    id: HrmSubModule;
+    title: string;
+    desc: string;
+    badge: string;
+    icon: typeof Users;
+    color: string;
+  }> = [
+    {
+      id: 'core-hr',
+      title: '1. Core HR',
+      desc: 'Direktori, struktur organisasi, profil & kontrak',
+      badge: `${employees.length} staf`,
+      icon: Users,
+      color: 'bg-indigo-600 text-white',
+    },
+    {
+      id: 'attendance',
+      title: '2. Time & Attendance',
+      desc: 'Check-in GPS, mock guard, selfie & lembur',
+      badge: `${kpis.presentToday} hadir`,
+      icon: Clock,
+      color: 'bg-cyan-600 text-white',
+    },
+    {
+      id: 'leave',
+      title: '3. Leave & Overtime',
+      desc: 'Saldo cuti, deteksi bentrok & approval berjenjang',
+      badge: `${kpis.pendingLeaves} pending`,
+      icon: Calendar,
+      color: 'bg-amber-600 text-white',
+    },
+    {
+      id: 'payroll',
+      title: '4. Payroll & Tax',
+      desc: 'BPJS, PPh 21, lembur, THR, PDF & CSV bank',
+      badge: kpis.payrollStatus,
+      icon: Wallet,
+      color: 'bg-emerald-600 text-white',
+    },
+    {
+      id: 'reimbursement',
+      title: '5. Reimbursement',
+      desc: 'Klaim biaya, bukti foto & approval status',
+      badge: `${kpis.pendingReimb} pending`,
+      icon: Receipt,
+      color: 'bg-orange-500 text-white',
+    },
+    {
+      id: 'performance',
+      title: '6. Performance & OKR',
+      desc: 'KPI/OKR, 360° feedback & riwayat appraisal',
+      badge: `${workspace.okrs.length} OKR`,
+      icon: Award,
+      color: 'bg-violet-600 text-white',
+    },
+    {
+      id: 'recruitment',
+      title: '7. Recruitment & Onboarding',
+      desc: 'Lowongan, pipeline kandidat & checklist dokumen',
+      badge: `${workspace.candidates.length} kandidat`,
+      icon: Briefcase,
+      color: 'bg-sky-600 text-white',
+    },
+    {
+      id: 'learning',
+      title: '8. Learning & Skill Graph',
+      desc: 'Katalog pelatihan, progres modul & skill gap',
+      badge: `${workspace.courses.length} modul`,
+      icon: GraduationCap,
+      color: 'bg-teal-600 text-white',
+    },
+    {
+      id: 'analytics',
+      title: '9. HR Analytics',
+      desc: 'Tren absensi, turnover risk & biaya SDM',
+      badge: 'Live chart',
+      icon: BarChart3,
+      color: 'bg-stone-800 text-white',
+    },
+    {
+      id: 'ess',
+      title: '10. Employee Self-Service',
+      desc: 'Ubah kontak terbatas, slip gaji & ajuan mandiri',
+      badge: 'ESS',
+      icon: UserCheck,
+      color: 'bg-rose-600 text-white',
+    },
+  ];
+
+  const handleSaveContract = (contract: EmployeeContract) => {
+    const exists = workspace.contracts.some((c) => c.employeeId === contract.employeeId);
+    const contracts = exists
+      ? workspace.contracts.map((c) => (c.employeeId === contract.employeeId ? contract : c))
+      : [...workspace.contracts, contract];
+    void commitWorkspace(
+      { ...workspace, contracts },
+      {
+        idempotencyKey: `contract-${contract.employeeId}-${Date.now()}`,
+        entity: 'contract',
+        action: 'upsert',
+        payloadSummary: `Kontrak ${contract.employeeId}`,
+      }
+    );
+    notify('success', 'Data kontrak disimpan');
   };
 
-  const handleQuickCheckOut = async (emp: HrmEmployee) => {
-    const existing = todayAttendanceMap.get(emp.id);
-    if (!existing) return;
-    await onSaveAttendance({
-      ...existing,
-      checkOutTime: getNowTime(),
-      updatedAt: new Date().toISOString(),
-    });
+  const handleCheckInOut = async (
+    record: HrmAttendanceRecord,
+    meta: ExtendedAttendanceMeta,
+    idempotencyKey: string
+  ) => {
+    await onSaveAttendance(record);
+    await commitWorkspace(
+      {
+        ...workspace,
+        attendanceMeta: { ...workspace.attendanceMeta, [record.id]: meta },
+      },
+      {
+        idempotencyKey,
+        entity: 'attendance',
+        action: 'upsert',
+        payloadSummary: `${record.employeeName} (${meta.verifyStatus})`,
+      }
+    );
   };
 
-  const statusTone = (status: EmployeeStatus) => {
-    if (status === 'Active') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-    if (status === 'On Leave') return 'bg-amber-50 text-amber-700 border-amber-200';
-    return 'bg-stone-100 text-stone-600 border-stone-200';
+  const handleSubmitLeave = (req: LeaveRequest) => {
+    void commitWorkspace(
+      { ...workspace, leaveRequests: [req, ...workspace.leaveRequests] },
+      {
+        idempotencyKey: req.idempotencyKey,
+        entity: 'leave',
+        action: 'upsert',
+        payloadSummary: `${req.type} ${req.employeeName}`,
+      }
+    );
+  };
+
+  const handleUpdateLeave = (req: LeaveRequest) => {
+    void commitWorkspace(
+      {
+        ...workspace,
+        leaveRequests: workspace.leaveRequests.map((l) => (l.id === req.id ? req : l)),
+      },
+      {
+        idempotencyKey: `leave-upd-${req.id}-${req.stage}`,
+        entity: 'leave',
+        action: 'upsert',
+        payloadSummary: `${req.id} → ${req.stage}`,
+      }
+    );
+  };
+
+  const handleSubmitClaim = (claim: ReimbursementClaim) => {
+    void commitWorkspace(
+      { ...workspace, reimbursements: [claim, ...workspace.reimbursements] },
+      {
+        idempotencyKey: claim.idempotencyKey,
+        entity: 'reimbursement',
+        action: 'upsert',
+        payloadSummary: `Klaim ${claim.employeeName}`,
+      }
+    );
+  };
+
+  const handleUpdateClaim = (claim: ReimbursementClaim) => {
+    void commitWorkspace(
+      {
+        ...workspace,
+        reimbursements: workspace.reimbursements.map((r) => (r.id === claim.id ? claim : r)),
+      },
+      {
+        idempotencyKey: `rmb-upd-${claim.id}-${claim.status}`,
+        entity: 'reimbursement',
+        action: 'upsert',
+        payloadSummary: `${claim.id} → ${claim.status}`,
+      }
+    );
+  };
+
+  const handleUpdatePayrollSettings = (next: PayrollSettings) => {
+    void commitWorkspace(
+      { ...workspace, payrollSettings: next },
+      {
+        idempotencyKey: `payroll-${next.periodKey}-${next.status}`,
+        entity: 'payroll',
+        action: 'upsert',
+        payloadSummary: `Payroll ${next.periodKey}`,
+      }
+    );
+  };
+
+  const handleSaveOkr = (okr: OkrRecord) => {
+    const exists = workspace.okrs.some((o) => o.id === okr.id);
+    const okrs = exists
+      ? workspace.okrs.map((o) => (o.id === okr.id ? okr : o))
+      : [okr, ...workspace.okrs];
+    void commitWorkspace({ ...workspace, okrs });
+  };
+
+  const handleSaveCandidate = (cand: CandidateRecord) => {
+    const exists = workspace.candidates.some((c) => c.id === cand.id);
+    const candidates = exists
+      ? workspace.candidates.map((c) => (c.id === cand.id ? cand : c))
+      : [cand, ...workspace.candidates];
+    void commitWorkspace({ ...workspace, candidates });
+  };
+
+  const handleToggleOnboarding = (taskId: string) => {
+    const onboardingTasks = workspace.onboardingTasks.map((t) =>
+      t.id === taskId ? { ...t, completed: !t.completed } : t
+    );
+    void commitWorkspace({ ...workspace, onboardingTasks });
+  };
+
+  const handleAdvanceCourse = (courseId: string, delta: number) => {
+    const courses = workspace.courses.map((c) =>
+      c.id === courseId ? { ...c, completionPct: Math.min(100, c.completionPct + delta) } : c
+    );
+    void commitWorkspace({ ...workspace, courses });
   };
 
   return (
     <div className="space-y-4">
-      {/* Header Banner */}
-      <div className="bg-white border border-stone-200/90 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      {/* HRM Hub Top Header + RBAC Role Selector + Offline Queue */}
+      <div className="bg-white border border-stone-200/90 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
+          {activeSub !== 'hub' && (
+            <button
+              type="button"
+              onClick={() => setActiveSub('hub')}
+              className="w-9 h-9 rounded-xl border border-stone-200 hover:bg-stone-100 flex items-center justify-center shrink-0 cursor-pointer"
+              aria-label="Kembali ke HRM Hub"
+              title="Kembali ke HRM Hub"
+            >
+              <ArrowLeft className="w-4 h-4 text-stone-700" />
+            </button>
+          )}
           <span className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
             <Users className="w-5 h-5" />
           </span>
           <div className="min-w-0">
-            <h1 className="text-lg font-semibold tracking-tight text-stone-900">
-              Human Resources Management (HRM)
+            <h1 className="text-base sm:text-lg font-semibold tracking-tight text-stone-900">
+              {activeSub === 'hub'
+                ? 'HRM Hub — Human Resource Management'
+                : subModuleCards.find((m) => m.id === activeSub)?.title ?? 'HRM'}
             </h1>
             <p className="text-xs text-stone-500">
-              Employee directory, shift schedules, and daily attendance tracking
-              {isSignedIn ? ' · synced to Firestore' : ' · local preview mode'}.
+              {isSignedIn ? 'Firestore Sync Aktif' : 'Mode Preview Lokal'} · Offline-first dengan
+              idempotency queue
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowAddModal(true)}
-          className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          Add Employee
-        </button>
-      </div>
-
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
-          <p className="text-xs text-stone-500">Total Employees</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-stone-900 mt-1">
-            {stats.total}
-          </p>
-        </div>
-        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
-          <p className="text-xs text-stone-500">Active Workforce</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-emerald-700 mt-1">
-            {stats.active}
-          </p>
-        </div>
-        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
-          <p className="text-xs text-stone-500">On Leave</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-amber-600 mt-1">
-            {stats.onLeave}
-          </p>
-        </div>
-        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
-          <p className="text-xs text-stone-500">Present Today</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-indigo-700 mt-1">
-            {stats.presentToday}
-          </p>
-        </div>
-      </div>
-
-      {/* Controls & Sub-Tabs */}
-      <div className="bg-white border border-stone-200/90 rounded-2xl shadow-xs overflow-hidden">
-        <div className="p-3 sm:p-4 border-b border-stone-200/80 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-xl w-fit">
+        <div className="flex flex-wrap items-center gap-2">
+          {(!isOnline || offlineQueue.length > 0) && (
             <button
               type="button"
-              onClick={() => setSubTab('employees')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
-                subTab === 'employees'
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
+              onClick={handleFlushQueue}
+              disabled={syncing || !isOnline || !isSignedIn}
+              className="h-8 px-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
-              <UserCheck className="w-3.5 h-3.5" />
-              Employees ({employees.length})
+              {isOnline ? (
+                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              ) : (
+                <CloudOff className="w-3.5 h-3.5" />
+              )}
+              {isOnline
+                ? `Sync Antrean (${offlineQueue.length})`
+                : `Offline (${offlineQueue.length} antrean)`}
             </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('attendance')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer ${
-                subTab === 'attendance'
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5" />
-              Attendance Log ({attendance.length})
-            </button>
-          </div>
+          )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search HRMID, name, role..."
-                className="h-8 pl-8 pr-3 text-xs border border-stone-200 rounded-lg bg-stone-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 w-52"
-              />
-            </div>
+          <div className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs">
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-medium">RBAC:</span>
             <select
-              value={deptFilter}
-              onChange={(e) => setDeptFilter(e.target.value)}
-              className="h-8 px-2.5 text-xs border border-stone-200 rounded-lg bg-stone-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-              aria-label="Filter by department"
+              value={role}
+              onChange={(e) => setRole(e.target.value as HrmRole)}
+              aria-label="Pilih role RBAC HRM"
+              className="bg-transparent font-semibold focus:outline-none cursor-pointer"
             >
-              <option value="ALL">All Departments</option>
-              {DEPARTMENTS.map((dept) => (
-                <option key={dept} value={dept}>
-                  {dept}
-                </option>
-              ))}
+              <option value="Admin">Admin</option>
+              <option value="HR">HR</option>
+              <option value="Manager">Manager</option>
+              <option value="Employee">Employee</option>
             </select>
           </div>
         </div>
-
-        {subTab === 'employees' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-stone-50 text-stone-600 border-b border-stone-200/80">
-                <tr>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">HRMID</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Full Name</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Department</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Position</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Shift</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Status</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Today Attendance</th>
-                  <th className="py-2.5 px-4 font-semibold text-right whitespace-nowrap">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100">
-                {filteredEmployees.map((emp) => {
-                  const att = todayAttendanceMap.get(emp.id);
-                  return (
-                    <tr key={emp.id} className="hover:bg-stone-50/70 transition-colors">
-                      <td className="py-2.5 px-4 font-mono tabular-nums text-stone-700 whitespace-nowrap">
-                        {emp.hrmid}
-                      </td>
-                      <td className="py-2.5 px-4 font-medium text-stone-900 whitespace-nowrap">
-                        {emp.fullName}
-                      </td>
-                      <td className="py-2.5 px-4 text-stone-600 whitespace-nowrap">
-                        {emp.department}
-                      </td>
-                      <td className="py-2.5 px-4 text-stone-700 whitespace-nowrap">
-                        {emp.position}
-                      </td>
-                      <td className="py-2.5 px-4 text-stone-600 whitespace-nowrap">{emp.shift}</td>
-                      <td className="py-2.5 px-4 whitespace-nowrap">
-                        <select
-                          value={emp.status}
-                          onChange={(e) =>
-                            onSaveEmployee({
-                              ...emp,
-                              status: e.target.value as EmployeeStatus,
-                              updatedAt: new Date().toISOString(),
-                            })
-                          }
-                          aria-label={`Status for ${emp.fullName}`}
-                          className={`text-[11px] font-semibold px-2 py-1 rounded-md border cursor-pointer focus:outline-none ${statusTone(
-                            emp.status
-                          )}`}
-                        >
-                          <option value="Active">Active</option>
-                          <option value="On Leave">On Leave</option>
-                          <option value="Inactive">Inactive</option>
-                        </select>
-                      </td>
-                      <td className="py-2.5 px-4 whitespace-nowrap">
-                        {att?.checkInTime ? (
-                          <div className="inline-flex items-center gap-2">
-                            <span className="font-mono tabular-nums text-[11px] text-emerald-700 font-medium">
-                              In {att.checkInTime}
-                              {att.checkOutTime ? ` · Out ${att.checkOutTime}` : ''}
-                            </span>
-                            {!att.checkOutTime && (
-                              <button
-                                type="button"
-                                onClick={() => handleQuickCheckOut(emp)}
-                                className="px-2 py-0.5 text-[11px] font-semibold rounded bg-stone-100 hover:bg-stone-200 text-stone-700 inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <LogOut className="w-3 h-3" />
-                                Out
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleQuickCheckIn(emp)}
-                            className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <LogIn className="w-3 h-3" />
-                            Check In
-                          </button>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(emp)}
-                          className="p-1.5 text-stone-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
-                          aria-label={`Remove ${emp.fullName}`}
-                          title="Remove employee"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-                {filteredEmployees.length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="py-10 text-center text-stone-500">
-                      No employees match the current filter.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-stone-50 text-stone-600 border-b border-stone-200/80">
-                <tr>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Date</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">HRMID</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Employee</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Department</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Check In</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Check Out</th>
-                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100">
-                {filteredAttendance.map((rec) => (
-                  <tr key={rec.id} className="hover:bg-stone-50/70 transition-colors">
-                    <td className="py-2.5 px-4 font-mono tabular-nums text-stone-700 whitespace-nowrap">
-                      {rec.dateKey}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono tabular-nums text-stone-600 whitespace-nowrap">
-                      {rec.hrmid}
-                    </td>
-                    <td className="py-2.5 px-4 font-medium text-stone-900 whitespace-nowrap">
-                      {rec.employeeName}
-                    </td>
-                    <td className="py-2.5 px-4 text-stone-600 whitespace-nowrap">
-                      {rec.department}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono tabular-nums text-stone-700 whitespace-nowrap">
-                      {rec.checkInTime || '—'}
-                    </td>
-                    <td className="py-2.5 px-4 font-mono tabular-nums text-stone-700 whitespace-nowrap">
-                      {rec.checkOutTime || '—'}
-                    </td>
-                    <td className="py-2.5 px-4 whitespace-nowrap">
-                      <span
-                        className={`inline-block px-2 py-0.5 text-[11px] font-semibold rounded-md border ${
-                          rec.status === 'Present'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : rec.status === 'Late'
-                            ? 'bg-amber-50 text-amber-700 border-amber-200'
-                            : 'bg-stone-100 text-stone-600 border-stone-200'
-                        }`}
-                      >
-                        {rec.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-                {filteredAttendance.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="py-10 text-center text-stone-500">
-                      No attendance records found.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
       </div>
 
-      {/* Add Employee Modal */}
-      {showAddModal && (
-        <div
-          className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-[1px] flex items-center justify-center p-4"
-          onClick={() => setShowAddModal(false)}
-        >
-          <div
-            className="bg-white border border-stone-200 rounded-2xl shadow-xl w-full max-w-md overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-stone-900">Add Employee</h2>
-              <button
-                type="button"
-                onClick={() => setShowAddModal(false)}
-                className="p-1 text-stone-400 hover:text-stone-700 rounded cursor-pointer"
-                aria-label="Close modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateEmployee} className="p-5 space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="font-medium text-stone-700">HRMID</span>
-                  <input
-                    required
-                    value={formHrmid}
-                    onChange={(e) => setFormHrmid(e.target.value)}
-                    placeholder="10001009"
-                    className="w-full h-9 px-3 border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="font-medium text-stone-700">Shift</span>
-                  <select
-                    value={formShift}
-                    onChange={(e) => setFormShift(e.target.value as HrmEmployee['shift'])}
-                    className="w-full h-9 px-2.5 border border-stone-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                  >
-                    <option value="Office">Office</option>
-                    <option value="Shift 1">Shift 1</option>
-                    <option value="Shift 2">Shift 2</option>
-                    <option value="Shift 3">Shift 3</option>
-                  </select>
-                </label>
-              </div>
-              <label className="block space-y-1">
-                <span className="font-medium text-stone-700">Full Name</span>
-                <input
-                  required
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  placeholder="RAMA PRADANA"
-                  className="w-full h-9 px-3 border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                />
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="font-medium text-stone-700">Department</span>
-                  <select
-                    value={formDept}
-                    onChange={(e) => setFormDept(e.target.value)}
-                    className="w-full h-9 px-2.5 border border-stone-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                  >
-                    {DEPARTMENTS.map((dept) => (
-                      <option key={dept} value={dept}>
-                        {dept}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block space-y-1">
-                  <span className="font-medium text-stone-700">Status</span>
-                  <select
-                    value={formStatus}
-                    onChange={(e) => setFormStatus(e.target.value as EmployeeStatus)}
-                    className="w-full h-9 px-2.5 border border-stone-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="On Leave">On Leave</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
-                </label>
-              </div>
-              <label className="block space-y-1">
-                <span className="font-medium text-stone-700">Position</span>
-                <input
-                  required
-                  value={formPosition}
-                  onChange={(e) => setFormPosition(e.target.value)}
-                  placeholder="Maintenance Engineer"
-                  className="w-full h-9 px-3 border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                />
-              </label>
-              <div className="pt-3 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="h-9 px-4 rounded-lg border border-stone-200 text-stone-700 font-medium hover:bg-stone-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="h-9 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-60 cursor-pointer"
-                >
-                  {saving ? 'Saving...' : 'Save Employee'}
-                </button>
-              </div>
-            </form>
-          </div>
+      {/* KPI Summary Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
+          <p className="text-xs text-stone-500">Total Karyawan</p>
+          <p className="text-2xl font-semibold font-mono tabular-nums text-stone-900 mt-1">
+            {kpis.totalEmployees}
+          </p>
         </div>
-      )}
+        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
+          <p className="text-xs text-stone-500">Hadir Hari Ini</p>
+          <p className="text-2xl font-semibold font-mono tabular-nums text-emerald-700 mt-1">
+            {kpis.presentToday}
+          </p>
+        </div>
+        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
+          <p className="text-xs text-stone-500">Cuti / Reimbursement Pending</p>
+          <p className="text-2xl font-semibold font-mono tabular-nums text-amber-600 mt-1">
+            {kpis.pendingLeaves + kpis.pendingReimb}
+          </p>
+          <p className="text-[11px] text-stone-400">
+            {kpis.pendingLeaves} cuti · {kpis.pendingReimb} klaim
+          </p>
+        </div>
+        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
+          <p className="text-xs text-stone-500">Status Payroll ({workspace.payrollSettings.periodKey})</p>
+          <p className="text-2xl font-semibold text-indigo-700 mt-1">{kpis.payrollStatus}</p>
+        </div>
+      </div>
 
-      <ConfirmModal
-        open={Boolean(deleteTarget)}
-        title="Remove Employee"
-        message={
-          deleteTarget
-            ? `Remove ${deleteTarget.fullName} (${deleteTarget.hrmid}) from the directory?`
-            : ''
-        }
-        confirmLabel="Remove"
-        tone="red"
-        onConfirm={async () => {
-          if (deleteTarget) {
-            await onDeleteEmployee(deleteTarget.id);
-          }
-          setDeleteTarget(null);
-        }}
-        onCancel={() => setDeleteTarget(null)}
-      />
+      {/* Main Hub Launcher Grid vs Sub-Module Content */}
+      {activeSub === 'hub' ? (
+        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+          {subModuleCards.map((mod) => {
+            const Icon = mod.icon;
+            const allowed = canAccessSubModule(role, mod.id);
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                disabled={!allowed}
+                onClick={() => setActiveSub(mod.id)}
+                className={`text-left p-4 rounded-2xl border bg-white shadow-xs transition-all flex flex-col justify-between gap-3 ${
+                  allowed
+                    ? 'border-stone-200/90 hover:border-indigo-400 hover:shadow-sm cursor-pointer'
+                    : 'border-stone-200/60 opacity-45 cursor-not-allowed'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${mod.color}`}
+                  >
+                    <Icon className="w-4.5 h-4.5" />
+                  </span>
+                  <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-stone-100 text-stone-700">
+                    {allowed ? mod.badge : 'Terkunci'}
+                  </span>
+                </div>
+                <div>
+                  <h2 className="text-xs font-semibold text-stone-900">{mod.title}</h2>
+                  <p className="text-[11px] text-stone-500 mt-1 leading-snug">{mod.desc}</p>
+                </div>
+                <div className="pt-2 border-t border-stone-100 flex items-center justify-between text-[11px] font-medium text-indigo-700">
+                  <span>{allowed ? 'Buka Modul' : `Akses terbatas (${role})`}</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </div>
+              </button>
+            );
+          })}
+        </section>
+      ) : (
+        <>
+          {/* Compact Sub-Module Switcher Strip */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 wms-scroll">
+            <button
+              type="button"
+              onClick={() => setActiveSub('hub')}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Semua Modul HRM
+            </button>
+            {subModuleCards
+              .filter((m) => canAccessSubModule(role, m.id))
+              .map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setActiveSub(m.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    activeSub === m.id
+                      ? 'bg-indigo-600 text-white font-semibold'
+                      : 'bg-white border border-stone-200 text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {m.title}
+                </button>
+              ))}
+          </div>
+
+          {activeSub === 'core-hr' && (
+            <CoreHrSubModule
+              role={role}
+              employees={employees}
+              contracts={workspace.contracts}
+              onSaveEmployee={onSaveEmployee}
+              onDeleteEmployee={onDeleteEmployee}
+              onSaveContract={handleSaveContract}
+            />
+          )}
+
+          {activeSub === 'attendance' && (
+            <AttendanceSubModule
+              activeEmployee={activeEmployee}
+              employees={employees}
+              attendance={attendance}
+              attendanceMeta={workspace.attendanceMeta}
+              onCheckInOut={handleCheckInOut}
+            />
+          )}
+
+          {activeSub === 'leave' && (
+            <LeaveSubModule
+              role={role}
+              employees={employees}
+              contracts={workspace.contracts}
+              leaveRequests={workspace.leaveRequests}
+              onSubmitLeave={handleSubmitLeave}
+              onUpdateLeave={handleUpdateLeave}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSub === 'payroll' && (
+            <PayrollSubModule
+              role={role}
+              activeEmployeeId={activeEmployee?.id ?? ''}
+              employees={employees}
+              contracts={workspace.contracts}
+              attendanceMeta={workspace.attendanceMeta}
+              leaveRequests={workspace.leaveRequests}
+              settings={workspace.payrollSettings}
+              onUpdateSettings={handleUpdatePayrollSettings}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSub === 'reimbursement' && (
+            <ReimbursementSubModule
+              role={role}
+              employees={employees}
+              claims={workspace.reimbursements}
+              onSubmitClaim={handleSubmitClaim}
+              onUpdateClaim={handleUpdateClaim}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSub === 'performance' && (
+            <PerformanceSubModule
+              role={role}
+              employees={employees}
+              okrs={workspace.okrs}
+              onSaveOkr={handleSaveOkr}
+            />
+          )}
+
+          {activeSub === 'recruitment' && (
+            <RecruitmentSubModule
+              jobs={workspace.jobs}
+              candidates={workspace.candidates}
+              onboardingTasks={workspace.onboardingTasks}
+              onSaveCandidate={handleSaveCandidate}
+              onToggleOnboarding={handleToggleOnboarding}
+            />
+          )}
+
+          {activeSub === 'learning' && (
+            <LearningSubModule
+              courses={workspace.courses}
+              onAdvanceCourse={handleAdvanceCourse}
+            />
+          )}
+
+          {activeSub === 'analytics' && (
+            <AnalyticsSubModule
+              employees={employees}
+              attendance={attendance}
+              contracts={workspace.contracts}
+            />
+          )}
+
+          {activeSub === 'ess' && activeEmployee && (
+            <SelfServiceSubModule
+              activeEmployee={activeEmployee}
+              contract={workspace.contracts.find((c) => c.employeeId === activeEmployee.id)}
+              onUpdateContact={(next) => {
+                const existing = workspace.contracts.find(
+                  (c) => c.employeeId === activeEmployee.id
+                );
+                if (!existing) return;
+                handleSaveContract({ ...existing, ...next });
+              }}
+              onOpenSubModule={(sub) => setActiveSub(sub)}
+            />
+          )}
+        </>
+      )}
     </div>
   );
 }

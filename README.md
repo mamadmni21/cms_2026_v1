@@ -1,120 +1,96 @@
-# WMS — Warehouse Management & Part Requester System
+# PT Sepuh Trismatek Nusa — Company Management System
 
-An enterprise-inspired **Warehouse Management System (WMS)** and **Part Requester System** built with React, TypeScript, Tailwind CSS, and Firebase Firestore.
+An enterprise **Company Management System** unifying **WMS**, **Part Requester**, **HRM (10 Sub-Modules)**, **CRM**, **ERP**, and **MES** — built with React 19, TypeScript, Tailwind CSS v4, Vite, and Firebase (Google Auth + Cloud Firestore).
 
 Developed for **PT Sepuh Trismatek Nusa**.
 
 ---
 
-## Features
+## Modules
 
-- **WMS Dashboard**
-  - Live inventory KPI cards with SVG sparklines (`Product Stock`, `Total Checkout`, `Total Capacity`, `Low Stock Item`)
-  - Architectural isometric warehouse cutaway illustration
-  - Summary occupancy histogram and live warehouse metrics ledger
-  - Interactive **24-line × 17-row** rack layout map with bin inspector (toggle `Full` / `Not Full` / `Empty` and jump directly to Part Requester for the assigned SKU)
-- **Storage Management**
-  - Expanded zone-filtered rack layout view (`Zone A`, `Zone B`, `Zone C`) persisted locally
-- **Part Requester System**
-  - **Request Form**: 3-column desktop workspace (`Item Search` with cascading Level 1–3 filters & pagination, `Item Details` with stock validation & photo upload, and editable `Profile` panel) plus bottom material cart with row selection and Request / Delete / Cancel actions
-  - **History**: Filterable request log (`Pending`, `Approved`, `Issued`, `Rejected`), status transitions, notes, and supporting file/photo attachments
-  - **Inventory Overview**: KPI strip, low-stock filter, Stock In / Stock Out adjustments, part photo uploads, new SKU creation modal, and one-time Firestore catalog seeding
-- **Automatic Firebase Sync**
-  - Connects automatically on boot to read the shared non-sensitive catalog (`parts`, `partAssets`)
-  - Uses Firebase Google Auth with local session persistence for authenticated writes, stock deductions, private request history, and profile storage
-  - Compresses uploaded part photos, profile avatars, and attachments client-side to fit cleanly inside Firestore document limits
-  - Works seamlessly out of the box with `localStorage` fallback and 16 pre-populated industrial spare parts
-- **Floating Copyright Footer** pinned cleanly at the bottom of the screen
+- **Unified Dashboard** — Launcher buttons for WMS, Part Requester, HRM, CRM, ERP, and MES with live KPIs, isometric warehouse illustration, occupancy histogram, and interactive **24-line × 17-row** rack map.
+- **WMS & Storage Management** — Zone-filtered rack layout (`Zone A–C`), inventory overview (`Stock In / Out`), part photos, and request history.
+- **Part Requester System** — 3-column Request Form (cascading Level 1–3 filters, item details & photo upload, editable profile), cart batch checkout, approvals, and attachments.
+- **HRM Hub (10 Sub-Modules + RBAC)** — Role-based access (`Admin`, `HR`, `Manager`, `Employee`) with offline-first mutation queue (`idempotencyKey`):
+  1. Core HR (directory, org chart, contracts)
+  2. Time & Attendance (GPS check-in/out, mock-location guard, selfie verification, overtime recap)
+  3. Leave & Overtime (balance check, schedule conflict detection, multi-tier Manager → HR approval)
+  4. Payroll & Tax (Depnaker 1/173 overtime, THR, BPJS Kesehatan & TK, PPh 21 estimate, printable PDF payslip, safe CSV bank batch export)
+  5. Reimbursement (receipt photo upload & approval workflow)
+  6. Performance & OKR (KPI sliders, ratings, 360° feedback)
+  7. Recruitment & Onboarding (openings, candidate pipeline, document checklist)
+  8. Learning & Skill Graph (catalog, module progress, skill gaps)
+  9. HR Analytics (attendance trend, PKWT turnover risk, cost by department)
+  10. Employee Self-Service (limited contact edits & quick links)
+- **CRM** — Leads, sales pipeline stages, deal values, and win rate.
+- **ERP** — Purchase orders (PO), sales orders (SO), and approval status.
+- **MES** — Shop-floor work orders, line progress bars, `+10` output, and QC completion.
 
 ---
 
 ## Tech Stack
 
-- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
-- **Backend / Database**: Firebase Authentication (Google) & Cloud Firestore
-- **Tooling**: ESLint with `@firebase/eslint-plugin-security-rules`
+- **Frontend**: React 19, TypeScript, Vite 8, Tailwind CSS v4, Lucide Icons
+- **Auth & Database**: Firebase Authentication (Google Sign-In) & Cloud Firestore
+- **Hosting**: Ready for **Vercel** (`vercel.json` included)
 
 ---
 
-## Getting Started
+## Public GitHub Safety
 
-### 1. Clone and install dependencies
+The following private files are excluded by `.gitignore`:
+- `.env*` (except `.env.example`)
+- `firebase-applet-config.json`
+- `firestore.rules` (use `firestore.rules.example` as the public template)
+- `.aistudio/` and `public/assets/aistudio/`
 
-```bash
-git clone <your-repo-url>
-cd wms-part-requester-system
-npm install
-```
+No API keys, personal emails, or private credentials are committed to the repository.
 
-### 2. Configure Firebase
+---
 
-The live config files (`firebase-applet-config.json` and `firestore.rules`) are excluded from Git via `.gitignore` so personal project details and admin emails stay private.
+## Deploy to Vercel (Recommended)
 
-```bash
-cp firebase-applet-config.example.json firebase-applet-config.json
-cp firestore.rules.example firestore.rules
-cp .env.example .env.local
-```
-
-Update:
-1. **`firebase-applet-config.json`** with your Firebase Web App configuration from the Firebase Console (`firestoreDatabaseId` defaults to `"(default)"` for standard databases).
-2. **`firestore.rules`** — replace `admin@example.com` with your verified Google admin email, then deploy rules:
+1. Push this repository to a **public GitHub repo**.
+2. Go to [vercel.com](https://vercel.com) → **Add New Project** → import your GitHub repository.
+3. Framework Preset is auto-detected as **Vite** (`Build Command: npm run build`, `Output Directory: dist`).
+4. Add the following **Environment Variables** in Vercel (values from your Firebase Console → Project Settings → Web App):
+   - `VITE_FIREBASE_API_KEY`
+   - `VITE_FIREBASE_AUTH_DOMAIN`
+   - `VITE_FIREBASE_PROJECT_ID`
+   - `VITE_FIREBASE_STORAGE_BUCKET`
+   - `VITE_FIREBASE_MESSAGING_SENDER_ID`
+   - `VITE_FIREBASE_APP_ID`
+   - `VITE_FIREBASE_DATABASE_ID` (use `(default)` unless using a named Firestore database)
+   - `VITE_ADMIN_EMAIL` (optional, must match your `firestore.rules`)
+5. Deploy!
+6. In **Firebase Console → Authentication → Settings → Authorized domains**, add your Vercel domain (e.g. `your-app.vercel.app`) so **Continue with Google** works in production.
+7. Deploy your Firestore rules locally:
    ```bash
+   cp firestore.rules.example firestore.rules
+   # Replace admin@example.com with your verified Google admin email
    firebase deploy --only firestore:rules
    ```
-3. **`.env.local`** — optionally set `VITE_ADMIN_EMAIL=your-admin-email@domain.com` to match your security rules.
 
-### 3. Run the development server
+> **Note**: If `VITE_FIREBASE_*` variables are not set yet on Vercel, the app still builds and runs cleanly in **Preview Mode (Local)** using `localStorage`.
+
+---
+
+## Local Development
 
 ```bash
+npm install
+cp .env.example .env.local
+# Fill in VITE_FIREBASE_* values (or copy firebase-applet-config.example.json -> firebase-applet-config.json)
 npm run dev
 ```
 
-### 4. Build and type-check
+### Verification Commands
 
 ```bash
-npm run lint
-npm run build
+npm run lint     # TypeScript type-check
+npm test         # Run HRM domain unit tests (payroll, BPJS, PPh 21, approvals)
+npm run build    # Production Vite build
 ```
-
----
-
-## Project Structure
-
-```text
-├── src/
-│   ├── components/
-│   │   ├── Dashboard/          # KPI sparklines, isometric SVG warehouse, rack grid
-│   │   ├── RequestForm/        # Item search, item details, profile, cart panels
-│   │   ├── HistoryTab.tsx      # Request history & attachments modal
-│   │   ├── InventoryTab.tsx    # Inventory KPIs, stock adjustments & add-part modal
-│   │   ├── StorageManagementView.tsx
-│   │   ├── ConfirmModal.tsx
-│   │   ├── ErrorBoundary.tsx
-│   │   ├── PartSchematic.tsx
-│   │   └── ToastContainer.tsx
-│   ├── data/
-│   │   ├── seedData.ts         # Neutral sample catalog & initial request history
-│   │   └── warehouseLayout.ts  # 24x17 warehouse rack layout generator & helpers
-│   ├── lib/
-│   │   ├── firebase.ts         # Firebase initialization & structured error helper
-│   │   ├── firestoreService.ts # Firestore CRUD & batch checkout operations
-│   │   └── imageUtils.ts       # Client-side image compression for Firestore assets
-│   └── types/wms.ts            # Shared TypeScript interfaces & blueprint limits
-├── firebase-blueprint.json     # Firestore data schema blueprint
-├── firebase-applet-config.example.json
-├── firestore.rules.example     # Hardened Firestore rules template
-├── firestore.rules.test.ts     # Dirty Dozen security rules verification spec
-└── security_spec.md            # Security invariants & attack test matrix
-```
-
----
-
-## Security Notes
-
-- Do **not** commit `.env.local`, `firebase-applet-config.json`, or a personalized `firestore.rules` file to a public repository.
-- Review and tailor `firestore.rules` (and configure App Check / API key HTTP referrer restrictions in Google Cloud Console) before deploying to production.
-- Uploaded attachments and images are compressed and validated strictly below Firestore's 1 MB document limit.
 
 ---
 

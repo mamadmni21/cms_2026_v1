@@ -1,17 +1,69 @@
 import { initializeApp } from 'firebase/app';
 import { browserLocalPersistence, getAuth, GoogleAuthProvider, setPersistence } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import localFirebaseConfig from 'virtual:local-firebase-config';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+interface FirebaseRuntimeConfig {
+  projectId: string;
+  appId: string;
+  apiKey: string;
+  authDomain: string;
+  firestoreDatabaseId: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  measurementId?: string;
+}
+
+const env = import.meta.env;
+
+const envConfig: FirebaseRuntimeConfig | null =
+  env.VITE_FIREBASE_API_KEY && env.VITE_FIREBASE_PROJECT_ID && env.VITE_FIREBASE_APP_ID
+    ? {
+        apiKey: String(env.VITE_FIREBASE_API_KEY).trim(),
+        authDomain:
+          String(env.VITE_FIREBASE_AUTH_DOMAIN || '').trim() ||
+          `${String(env.VITE_FIREBASE_PROJECT_ID).trim()}.firebaseapp.com`,
+        projectId: String(env.VITE_FIREBASE_PROJECT_ID).trim(),
+        appId: String(env.VITE_FIREBASE_APP_ID).trim(),
+        firestoreDatabaseId: String(env.VITE_FIREBASE_DATABASE_ID || '(default)').trim(),
+        storageBucket: String(env.VITE_FIREBASE_STORAGE_BUCKET || '').trim() || undefined,
+        messagingSenderId: String(env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim() || undefined,
+        measurementId: String(env.VITE_FIREBASE_MEASUREMENT_ID || '').trim() || undefined,
+      }
+    : null;
+
+const resolvedConfig: FirebaseRuntimeConfig | null = envConfig
+  ? envConfig
+  : localFirebaseConfig
+  ? {
+      ...localFirebaseConfig,
+      firestoreDatabaseId: localFirebaseConfig.firestoreDatabaseId || '(default)',
+    }
+  : null;
+
+export const isFirebaseConfigured = Boolean(resolvedConfig);
+
+// Safe fallback config prevents boot crash on preview builds before Vercel env vars are configured
+const safeConfig: FirebaseRuntimeConfig = resolvedConfig ?? {
+  apiKey: 'demo-unconfigured-key',
+  authDomain: 'demo-unconfigured.firebaseapp.com',
+  projectId: 'demo-unconfigured',
+  appId: '1:000000000000:web:0000000000000000000000',
+  firestoreDatabaseId: '(default)',
+};
+
+const app = initializeApp(safeConfig);
+export const db =
+  safeConfig.firestoreDatabaseId && safeConfig.firestoreDatabaseId !== '(default)'
+    ? getFirestore(app, safeConfig.firestoreDatabaseId)
+    : getFirestore(app);
 export const auth = getAuth(app);
 void setPersistence(auth, browserLocalPersistence).catch(() => {
   // fallback to default persistence in restricted browser contexts
 });
 export const googleProvider = new GoogleAuthProvider();
-export const firebaseProjectId = firebaseConfig.projectId;
-export const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId;
+export const firebaseProjectId = safeConfig.projectId;
+export const firestoreDatabaseId = safeConfig.firestoreDatabaseId;
 
 export enum OperationType {
   CREATE = 'create',
@@ -66,6 +118,9 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (!isFirebaseConfigured) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
@@ -74,7 +129,6 @@ export async function testConnection(): Promise<boolean> {
       console.error('Please check your Firebase configuration.');
       return false;
     }
-    // Permission denied or missing doc still confirms server reachability when offline isn't triggered.
     return true;
   }
 }

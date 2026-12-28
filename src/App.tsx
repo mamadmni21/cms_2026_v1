@@ -1364,9 +1364,11 @@ export default function App() {
             employees={employees}
             attendance={attendance}
             isSignedIn={Boolean(firebaseUser)}
+            isAdmin={isAdmin}
             onSaveEmployee={handleSaveEmployee}
             onDeleteEmployee={handleDeleteEmployee}
             onSaveAttendance={handleSaveAttendance}
+            onNotify={pushToast}
           />
         )}
 

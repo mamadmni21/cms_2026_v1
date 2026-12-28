@@ -187,7 +187,7 @@ service cloud.firestore {
 
     // ---- Warehouse Parts Catalog (org-scoped public read; authenticated writes) ----
     match /parts/{partId} {
-      allow get: if isValidId(partId) && existing().orgId == 'pt-stn';
+      allow get: if isValidId(partId) && (resource == null || existing().orgId == 'pt-stn');
       allow list: if existing().orgId == 'pt-stn';
 
       allow create: if isValidId(partId)
@@ -233,7 +233,7 @@ service cloud.firestore {
 
     // ---- Separate Part Photo Assets (org-scoped public read; authenticated writes) ----
     match /partAssets/{partId} {
-      allow get: if isValidId(partId) && existing().orgId == 'pt-stn';
+      allow get: if isValidId(partId) && (resource == null || existing().orgId == 'pt-stn');
       allow list: if existing().orgId == 'pt-stn';
 
       allow create: if isValidId(partId)
@@ -479,7 +479,7 @@ service cloud.firestore {
 
     // ---- WMS Shared Rack Layout ----
     match /wmsRacks/{docId} {
-      allow get: if isValidId(docId) && docId == 'layout' && existing().orgId == 'pt-stn';
+      allow get: if isValidId(docId) && docId == 'layout' && (resource == null || existing().orgId == 'pt-stn');
       allow list: if false;
       allow create: if isValidId(docId) && docId == 'layout'
         && isVerified()
@@ -500,7 +500,7 @@ service cloud.firestore {
 
     // ---- HRM Employees ----
     match /hrmEmployees/{empId} {
-      allow get: if isValidId(empId) && isSignedIn() && existing().orgId == 'pt-stn';
+      allow get: if isValidId(empId) && isSignedIn() && (resource == null || existing().orgId == 'pt-stn');
       allow list: if isSignedIn() && existing().orgId == 'pt-stn';
       allow create: if isValidId(empId)
         && isVerified()
@@ -521,7 +521,7 @@ service cloud.firestore {
 
     // ---- HRM Attendance ----
     match /hrmAttendance/{recId} {
-      allow get: if isValidId(recId) && isSignedIn() && existing().orgId == 'pt-stn';
+      allow get: if isValidId(recId) && isSignedIn() && (resource == null || existing().orgId == 'pt-stn');
       allow list: if isSignedIn() && existing().orgId == 'pt-stn';
       allow create: if isValidId(recId)
         && isVerified()
@@ -543,7 +543,7 @@ service cloud.firestore {
 
     // ---- CRM Leads & Pipeline ----
     match /crmLeads/{leadId} {
-      allow get: if isValidId(leadId) && isSignedIn() && existing().orgId == 'pt-stn';
+      allow get: if isValidId(leadId) && isSignedIn() && (resource == null || existing().orgId == 'pt-stn');
       allow list: if isSignedIn() && existing().orgId == 'pt-stn';
       allow create: if isValidId(leadId)
         && isVerified()
@@ -564,7 +564,7 @@ service cloud.firestore {
 
     // ---- ERP Orders (PO / SO) ----
     match /erpOrders/{orderId} {
-      allow get: if isValidId(orderId) && isSignedIn() && existing().orgId == 'pt-stn';
+      allow get: if isValidId(orderId) && isSignedIn() && (resource == null || existing().orgId == 'pt-stn');
       allow list: if isSignedIn() && existing().orgId == 'pt-stn';
       allow create: if isValidId(orderId)
         && isVerified()
@@ -585,7 +585,7 @@ service cloud.firestore {
 
     // ---- MES Production Work Orders ----
     match /mesWorkOrders/{woId} {
-      allow get: if isValidId(woId) && isSignedIn() && existing().orgId == 'pt-stn';
+      allow get: if isValidId(woId) && isSignedIn() && (resource == null || existing().orgId == 'pt-stn');
       allow list: if isSignedIn() && existing().orgId == 'pt-stn';
       allow create: if isValidId(woId)
         && isVerified()
@@ -602,6 +602,34 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['woNumber', 'productName', 'lineName', 'operatorName', 'targetQty', 'completedQty', 'priority', 'status', 'dueDate', 'updatedAt', 'updatedBy']);
       allow delete: if isValidId(woId) && isVerified();
+    }
+
+    // ---- HRM Extended Workspace State (offline-first sync payload) ----
+    function isValidHrmState(data) {
+      return data.orgId is string && data.orgId == 'pt-stn'
+        && data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 900000
+        && data.updatedAt is timestamp
+        && isNonEmptyString(data.updatedBy, 1, 128);
+    }
+
+    match /hrmState/{docId} {
+      allow get: if isValidId(docId) && docId == 'workspace' && isSignedIn() && (resource == null || existing().orgId == 'pt-stn');
+      allow list: if false;
+      allow create: if isValidId(docId) && docId == 'workspace'
+        && isVerified()
+        && isValidHrmState(incoming())
+        && incoming().keys().hasAll(['orgId', 'payloadJson', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['orgId', 'payloadJson', 'updatedAt', 'updatedBy'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && docId == 'workspace'
+        && isVerified()
+        && isValidHrmState(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['payloadJson', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
     }
   }
 }
