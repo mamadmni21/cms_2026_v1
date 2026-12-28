@@ -6,3 +6,12 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Private Firebase project config and admin security rules
+# Copy from firebase-applet-config.example.json and firestore.rules.example
+firebase-applet-config.json
+firestore.rules
+
+# Local AI Studio workspace metadata & reference screenshots
+.aistudio/
+public/assets/aistudio/

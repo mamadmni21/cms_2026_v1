@@ -79,4 +79,5 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'mamad.ismanto@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL =
+  (import.meta.env.VITE_ADMIN_EMAIL as string | undefined)?.trim().toLowerCase() ?? '';

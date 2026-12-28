@@ -16,7 +16,7 @@
 1. **Identity Spoofing on Request Create**: Signed-in user submits `requesterUid: "victim-uid"` instead of their own `request.auth.uid`. -> Expected: `PERMISSION_DENIED`.
 2. **Shadow Field Injection on Part Create**: Admin sends `isVerified: true` inside `/parts/P001`. -> Expected: `PERMISSION_DENIED`.
 3. **Oversized Document ID Poisoning**: Attacker creates `/parts/${"A".repeat(200)}`. -> Expected: `PERMISSION_DENIED`.
-4. **Unverified Admin Email Spoof**: Token has `email: "mamad.ismanto@gmail.com"` with `email_verified: false`. -> Expected: `PERMISSION_DENIED`.
+4. **Unverified Admin Email Spoof**: Token has `email: "admin@example.com"` with `email_verified: false`. -> Expected: `PERMISSION_DENIED`.
 5. **Non-Admin Stock Inflation**: Regular user updates `currentStock` from `10` to `999`. -> Expected: `PERMISSION_DENIED`.
 6. **Negative Stock Deduction**: Requester updates `currentStock` from `5` to `-3`. -> Expected: `PERMISSION_DENIED`.
 7. **Cross-User Request Read**: User B executes `get(/requests/REQ-OF-USER-A)`. -> Expected: `PERMISSION_DENIED`.

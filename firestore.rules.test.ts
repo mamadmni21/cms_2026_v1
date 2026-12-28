@@ -1,6 +1,6 @@
 /**
  * Firestore Security Rules Verification Spec — Dirty Dozen Test Matrix
- * Project: dinesys-dbp (WMS - Part Requester System, PT Sepuh Trismatek Nusa)
+ * Project: <your-firebase-project-id> (WMS - Part Requester System, PT Sepuh Trismatek Nusa)
  *
  * Run against the Firestore Emulator with @firebase/rules-unit-testing if installed.
  */
@@ -39,7 +39,7 @@ export const DIRTY_DOZEN_CASES = [
   {
     id: 4,
     name: 'Unverified Admin Email Spoof',
-    auth: { email: 'mamad.ismanto@gmail.com', email_verified: false },
+    auth: { email: 'admin@example.com', email_verified: false },
     operation: 'delete',
     path: 'parts/MCSANY0001416',
     expected: 'PERMISSION_DENIED',

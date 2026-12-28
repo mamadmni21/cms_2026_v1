@@ -20,7 +20,6 @@ import {
 import { buildInitialRackMap } from './data/warehouseLayout';
 import {
   auth,
-  BOOTSTRAPPED_ADMIN_EMAIL,
   firebaseProjectId,
   googleProvider,
   testConnection,
@@ -390,7 +389,7 @@ export default function App() {
         id: requestId,
         requestId,
         requesterUid: firebaseUser?.uid ?? profile.uid,
-        requesterEmail: firebaseUser?.email ?? BOOTSTRAPPED_ADMIN_EMAIL,
+        requesterEmail: firebaseUser?.email ?? '',
         requesterHrmid: profile.hrmid,
         requesterName: profile.fullName,
         requesterDept: profile.department,

@@ -25,7 +25,7 @@ import {
   UserProfile,
   WMS_LIMITS,
 } from '../types/wms';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, db, handleFirestoreError, OperationType } from './firebase';
 
 const toIso = (value: unknown): string => {
   if (value instanceof Timestamp) return value.toDate().toISOString();
@@ -41,7 +41,13 @@ const safeId = (raw: string): string =>
 
 // ---- Admin Check ----
 export async function checkIsAdminUser(uid: string, email: string | null | undefined, emailVerified: boolean): Promise<boolean> {
-  if (emailVerified && email === 'mamad.ismanto@gmail.com') return true;
+  if (
+    emailVerified &&
+    BOOTSTRAPPED_ADMIN_EMAIL &&
+    email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
+  ) {
+    return true;
+  }
   if (!uid) return false;
   try {
     const snap = await getDoc(doc(db, 'admins', uid));
