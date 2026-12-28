@@ -1,6 +1,6 @@
-# PT Sepuh Trismatek Nusa — Company Management System
+# Trixula — Company Management System
 
-An enterprise **Company Management System** unifying **WMS**, **Part Requester**, **HRM (10 Sub-Modules)**, **CRM**, **ERP**, and **MES** — built with React 19, TypeScript, Tailwind CSS v4, Vite, and Firebase (Google Auth + Cloud Firestore).
+**Trixula** is an enterprise **Company Management System** unifying **WMS**, **Part Requester**, **HRM (10 Sub-Modules)**, **CRM**, **ERP**, and **MES** — built with React 19, TypeScript, Tailwind CSS v4, Vite, and Firebase (Google Auth + Email/Password + Cloud Firestore).
 
 Developed for **PT Sepuh Trismatek Nusa**.
 

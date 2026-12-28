@@ -1,15 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  User,
+} from 'firebase/auth';
 import {
   Boxes,
   ChevronDown,
   ClipboardList,
   History,
   LogOut,
+  MailCheck,
   PackageCheck,
   User as UserIcon,
 } from 'lucide-react';
-import { AuthLoginScreen } from './components/AuthLoginScreen';
+import { AuthLoginScreen, EmailRegistrationPayload } from './components/AuthLoginScreen';
 import { ConfirmModal } from './components/ConfirmModal';
 import { WmsDashboard } from './components/Dashboard/WmsDashboard';
 import { HistoryTab } from './components/HistoryTab';
@@ -41,7 +52,9 @@ import { buildInitialRackMap } from './data/warehouseLayout';
 import {
   auth,
   firebaseProjectId,
+  formatFirebaseAuthError,
   googleProvider,
+  isFirebaseConfigured,
   testConnection,
 } from './lib/firebase';
 import {
@@ -179,6 +192,7 @@ export default function App() {
   const [firestoreSeeded, setFirestoreSeeded] = useState(false);
   const [remoteSuiteEmpty, setRemoteSuiteEmpty] = useState(false);
   const [seedingSuite, setSeedingSuite] = useState(false);
+  const [verifyingEmail, setVerifyingEmail] = useState(false);
 
   const pushToast = useCallback(
     (type: ToastMessage['type'], title: string, description?: string) => {
@@ -383,7 +397,17 @@ export default function App() {
   );
 
   // ---- Auth Actions ----
+  const ensureFirebaseReady = () => {
+    if (isFirebaseConfigured) return true;
+    const msg =
+      'Firebase is not configured in this deployment. Add VITE_FIREBASE_API_KEY, VITE_FIREBASE_PROJECT_ID, VITE_FIREBASE_APP_ID, and VITE_FIREBASE_DATABASE_ID in Vercel Environment Variables (no quotes), then redeploy.';
+    setAuthError(msg);
+    pushToast('error', 'Firebase not configured', msg);
+    return false;
+  };
+
   const handleSignIn = async () => {
+    if (!ensureFirebaseReady()) return;
     setSigningIn(true);
     setAuthError(null);
     try {
@@ -395,11 +419,135 @@ export default function App() {
         `Connected as ${cred.user.email ?? cred.user.displayName} (${firebaseProjectId}).`
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to complete Google sign-in.';
+      const msg = formatFirebaseAuthError(err);
       setAuthError(msg);
       pushToast('error', 'Sign-in failed', msg);
     } finally {
       setSigningIn(false);
+    }
+  };
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    if (!ensureFirebaseReady()) return;
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      setPreviewMode(false);
+      if (!cred.user.emailVerified) {
+        pushToast(
+          'warning',
+          'Email verification pending',
+          'Please verify your email link to enable saving changes to Firestore.'
+        );
+      } else {
+        pushToast(
+          'success',
+          'Signed in',
+          `Connected as ${cred.user.email ?? cred.user.displayName} (${firebaseProjectId}).`
+        );
+      }
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      setAuthError(msg);
+      pushToast('error', 'Sign-in failed', msg);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleEmailRegister = async ({
+    fullName,
+    department,
+    email,
+    password,
+  }: EmailRegistrationPayload) => {
+    if (!ensureFirebaseReady()) return;
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(cred.user, { displayName: fullName });
+      setProfile((prev) => ({
+        ...prev,
+        uid: cred.user.uid,
+        fullName: fullName.toUpperCase(),
+        department,
+      }));
+      await sendEmailVerification(cred.user).catch(() => {
+        // non-fatal if verification send is rate-limited; user can resend from banner
+      });
+      setPreviewMode(false);
+      pushToast(
+        'success',
+        'Account created',
+        `Verification email sent to ${email}. Check your inbox to unlock Firestore writes.`
+      );
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      setAuthError(msg);
+      pushToast('error', 'Registration failed', msg);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handlePasswordReset = async (email: string) => {
+    if (!ensureFirebaseReady()) return;
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      await sendPasswordResetEmail(auth, email);
+      pushToast('info', 'Reset email sent', `Check ${email} for a password reset link.`);
+    } catch (err) {
+      const msg = formatFirebaseAuthError(err);
+      setAuthError(msg);
+      pushToast('error', 'Reset failed', msg);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!auth.currentUser) return;
+    setVerifyingEmail(true);
+    try {
+      await sendEmailVerification(auth.currentUser);
+      pushToast(
+        'success',
+        'Verification email sent',
+        `Please check ${auth.currentUser.email ?? 'your inbox'} and click the link.`
+      );
+    } catch (err) {
+      pushToast('error', 'Could not send email', formatFirebaseAuthError(err));
+    } finally {
+      setVerifyingEmail(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    if (!auth.currentUser) return;
+    setVerifyingEmail(true);
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const updated = auth.currentUser;
+      setFirebaseUser(updated);
+      if (updated.emailVerified) {
+        const adminFlag = await checkIsAdminUser(updated.uid, updated.email, true);
+        setIsAdmin(adminFlag);
+        pushToast('success', 'Email verified', 'Firestore write access is now enabled.');
+      } else {
+        pushToast(
+          'warning',
+          'Still unverified',
+          'Click the link in your email first, then press Refresh.'
+        );
+      }
+    } catch (err) {
+      pushToast('error', 'Refresh failed', formatFirebaseAuthError(err));
+    } finally {
+      setVerifyingEmail(false);
     }
   };
 
@@ -1085,20 +1233,31 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#f4f1ee] flex items-center justify-center p-6">
-        <div className="bg-white border border-stone-200 rounded-2xl px-6 py-4 shadow-xs text-xs font-medium text-stone-600">
-          Loading PT Sepuh Trismatek Nusa workspace...
+        <div className="bg-white border border-stone-200 rounded-2xl px-6 py-4 shadow-xs flex items-center gap-3 text-xs font-medium text-stone-600">
+          <span className="w-8 h-8 rounded-lg overflow-hidden shrink-0 flex items-center justify-center">
+            <img
+              src="/trixula-logo.jpg"
+              alt="Trixula"
+              className="w-full h-full object-contain scale-145"
+            />
+          </span>
+          Loading Trixula workspace...
         </div>
       </div>
     );
   }
 
-  // Show Google Sign-In screen when signed out and not exploring preview mode
+  // Show Sign-In & Registration screen when signed out and not exploring preview mode
   if (!firebaseUser && !previewMode) {
     return (
       <AuthLoginScreen
         onSignIn={handleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailRegister={handleEmailRegister}
+        onResetPassword={handlePasswordReset}
         onContinueLocal={() => setPreviewMode(true)}
         signingIn={signingIn}
+        firebaseConfigured={isFirebaseConfigured}
         errorMessage={authError}
       />
     );
@@ -1113,23 +1272,17 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveSection('dashboard')}
-            className="flex items-center gap-2.5 shrink-0 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ff6b35]/50 rounded-md"
+            className="flex items-center gap-2 shrink-0 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#ff6b35]/50 rounded-md cursor-pointer"
           >
-            <svg
-              viewBox="0 0 28 24"
-              className="w-7 h-6 shrink-0"
-              fill="none"
-              aria-hidden="true"
-            >
-              <rect x="0" y="9" width="2.5" height="6" rx="1.25" fill="#fb923c" />
-              <rect x="4.5" y="6" width="2.5" height="12" rx="1.25" fill="#f97316" />
-              <rect x="9" y="3" width="2.5" height="18" rx="1.25" fill="#ff6b35" />
-              <rect x="13.5" y="1" width="2.5" height="22" rx="1.25" fill="#ea580c" />
-              <rect x="18" y="4" width="2.5" height="16" rx="1.25" fill="#ff6b35" />
-              <rect x="22.5" y="8" width="2.5" height="8" rx="1.25" fill="#fb923c" />
-            </svg>
-            <span className="text-base font-semibold tracking-tight text-stone-900">
-              PT STN Suite
+            <span className="w-9 h-9 overflow-hidden shrink-0 flex items-center justify-center">
+              <img
+                src="/trixula-logo.jpg"
+                alt="Trixula logo"
+                className="w-full h-full object-contain scale-150 mix-blend-multiply"
+              />
+            </span>
+            <span className="text-base font-bold tracking-tight text-stone-900">
+              Trixula
             </span>
           </button>
 
@@ -1303,6 +1456,40 @@ export default function App() {
 
       {/* Main Content Shell */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-6 pt-5 pb-16 space-y-4">
+        {firebaseUser && !firebaseUser.emailVerified && (
+          <div
+            role="status"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs"
+          >
+            <div className="flex items-start gap-2.5">
+              <MailCheck className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                Please verify your email address (
+                <strong className="font-semibold">{firebaseUser.email}</strong>) to unlock saving
+                changes to Cloud Firestore.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleResendVerification()}
+                disabled={verifyingEmail}
+                className="h-8 px-3 rounded-lg border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+              >
+                Resend Email
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleRefreshVerification()}
+                disabled={verifyingEmail}
+                className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer disabled:opacity-50 transition-colors"
+              >
+                {verifyingEmail ? 'Checking...' : "I've Verified — Refresh"}
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeSection === 'dashboard' && (
           <WmsDashboard
             parts={parts}

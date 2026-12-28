@@ -206,7 +206,7 @@ export function WmsDashboard({
         <div className="flex flex-col gap-3 min-w-0">
           <div className="pb-1">
             <h1 className="text-2xl sm:text-[26px] font-semibold leading-tight tracking-tight text-stone-900">
-              Company Management Suite
+              Trixula Operations Suite
             </h1>
             <p className="text-xs text-stone-500 mt-1.5 leading-relaxed">
               Live WMS overview paired with Part Requester, HRM, CRM, ERP, and MES modules.
