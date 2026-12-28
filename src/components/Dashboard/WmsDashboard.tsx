@@ -3,8 +3,14 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
+  Boxes,
   ClipboardList,
+  Database,
+  Factory,
+  Handshake,
+  Landmark,
   Package,
+  Users,
 } from 'lucide-react';
 import { getRackStats } from '../../data/warehouseLayout';
 import { MaterialRequest, PartRecord, RackStatus, TopNavSection } from '../../types/wms';
@@ -16,6 +22,15 @@ interface WmsDashboardProps {
   parts: PartRecord[];
   requests: MaterialRequest[];
   rackMap: Record<string, RackStatus>;
+  employeeCount: number;
+  crmPipelineValue: number;
+  crmLeadCount: number;
+  erpOrderCount: number;
+  mesActiveCount: number;
+  isSignedIn: boolean;
+  showSeedSuiteButton?: boolean;
+  seedingSuite?: boolean;
+  onSeedSuite?: () => Promise<void>;
   onNavigate: (section: TopNavSection) => void;
   onUpdateRackStatus: (slotKey: string, status: RackStatus) => void;
   onRequestPart: (part: PartRecord) => void;
@@ -25,6 +40,15 @@ export function WmsDashboard({
   parts,
   requests,
   rackMap,
+  employeeCount,
+  crmPipelineValue,
+  crmLeadCount,
+  erpOrderCount,
+  mesActiveCount,
+  isSignedIn,
+  showSeedSuiteButton = false,
+  seedingSuite = false,
+  onSeedSuite,
   onNavigate,
   onUpdateRackStatus,
   onRequestPart,
@@ -44,23 +68,153 @@ export function WmsDashboard({
   const checkoutSeries = [12, 18, 15, 22, 26, 23, 29, 25, 34, 31];
   const checkinSeries = [20, 25, 22, 31, 29, 36, 32, 41, 35, 38];
 
+  const moduleLaunchers: Array<{
+    id: TopNavSection;
+    code: string;
+    title: string;
+    desc: string;
+    metric: string;
+    icon: typeof Boxes;
+    badgeBg: string;
+    borderHover: string;
+  }> = [
+    {
+      id: 'storage',
+      code: 'WMS',
+      title: 'Warehouse Management',
+      desc: 'Rack layout & bin occupancy',
+      metric: `${rackStats.used}/${rackStats.total} bins`,
+      icon: Boxes,
+      badgeBg: 'bg-[#ff6b35] text-white',
+      borderHover: 'hover:border-[#ff6b35]/60',
+    },
+    {
+      id: 'requester',
+      code: 'PRS',
+      title: 'Part Requester',
+      desc: 'Material cart & requisitions',
+      metric: `${pendingRequests} pending`,
+      icon: ClipboardList,
+      badgeBg: 'bg-[#0097a7] text-white',
+      borderHover: 'hover:border-[#0097a7]/60',
+    },
+    {
+      id: 'hrm',
+      code: 'HRM',
+      title: 'Human Resources',
+      desc: 'Directory, shifts & attendance',
+      metric: `${employeeCount} staff`,
+      icon: Users,
+      badgeBg: 'bg-indigo-600 text-white',
+      borderHover: 'hover:border-indigo-400',
+    },
+    {
+      id: 'crm',
+      code: 'CRM',
+      title: 'Customer Relations',
+      desc: 'Leads & sales pipeline',
+      metric: `$${Math.round(crmPipelineValue / 1000)}k · ${crmLeadCount} leads`,
+      icon: Handshake,
+      badgeBg: 'bg-amber-600 text-white',
+      borderHover: 'hover:border-amber-400',
+    },
+    {
+      id: 'erp',
+      code: 'ERP',
+      title: 'Resource Planning',
+      desc: 'Purchase & sales orders',
+      metric: `${erpOrderCount} orders`,
+      icon: Landmark,
+      badgeBg: 'bg-emerald-600 text-white',
+      borderHover: 'hover:border-emerald-400',
+    },
+    {
+      id: 'mes',
+      code: 'MES',
+      title: 'Manufacturing Exec.',
+      desc: 'Work orders & QC progress',
+      metric: `${mesActiveCount} active WOs`,
+      icon: Factory,
+      badgeBg: 'bg-sky-600 text-white',
+      borderHover: 'hover:border-sky-400',
+    },
+  ];
+
   return (
     <div className="space-y-4">
+      {/* Main Company Management Module Launcher */}
+      <section className="bg-white border border-stone-200/90 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-stone-900">Company Modules</h2>
+            <p className="text-xs text-stone-500">
+              Launch any PT Sepuh Trismatek Nusa department workspace from one command center.
+            </p>
+          </div>
+          {isSignedIn && showSeedSuiteButton && onSeedSuite && (
+            <button
+              type="button"
+              onClick={onSeedSuite}
+              disabled={seedingSuite}
+              className="h-8 px-3 rounded-lg bg-stone-900 hover:bg-stone-800 disabled:bg-stone-400 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <Database className="w-3.5 h-3.5" />
+              {seedingSuite ? 'Saving to Firestore...' : 'Save Sample Suite Data to Firestore'}
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
+          {moduleLaunchers.map((mod) => {
+            const Icon = mod.icon;
+            return (
+              <button
+                key={mod.id}
+                type="button"
+                onClick={() => onNavigate(mod.id)}
+                className={`group text-left p-3 rounded-xl border border-stone-200/90 bg-stone-50/50 hover:bg-white hover:shadow-sm transition-all flex flex-col justify-between gap-3 cursor-pointer ${mod.borderHover}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${mod.badgeBg}`}
+                  >
+                    <Icon className="w-4.5 h-4.5" />
+                  </span>
+                  <span className="text-[11px] font-mono font-bold text-stone-500 group-hover:text-stone-900">
+                    {mod.code}
+                  </span>
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-stone-900 leading-snug">{mod.title}</p>
+                  <p className="text-[11px] text-stone-500 mt-0.5 leading-snug">{mod.desc}</p>
+                </div>
+                <div className="pt-2 border-t border-stone-200/70 flex items-center justify-between text-[11px]">
+                  <span className="font-mono tabular-nums font-semibold text-stone-700">
+                    {mod.metric}
+                  </span>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-stone-400 group-hover:text-stone-800 transition-colors" />
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Upper Band: Headline + KPI Cards flanking Isometric Warehouse */}
       <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)_260px] gap-4 items-stretch">
         {/* Left Column: Title + 2 KPI Cards */}
         <div className="flex flex-col gap-3 min-w-0">
           <div className="pb-1">
             <h1 className="text-2xl sm:text-[26px] font-semibold leading-tight tracking-tight text-stone-900">
-              Warehouse Management System (WMS)
+              Company Management Suite
             </h1>
             <p className="text-xs text-stone-500 mt-1.5 leading-relaxed">
-              A smart system for faster, simpler warehouse operations and part requests.
+              Live WMS overview paired with Part Requester, HRM, CRM, ERP, and MES modules.
             </p>
             <button
               type="button"
               onClick={() => onNavigate('requester')}
-              className="mt-3 h-8 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-[#0097a7] hover:bg-[#00838f] rounded-lg transition-colors whitespace-nowrap shadow-xs"
+              className="mt-3 h-8 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-[#0097a7] hover:bg-[#00838f] rounded-lg transition-colors whitespace-nowrap shadow-xs cursor-pointer"
             >
               <ClipboardList className="w-3.5 h-3.5" />
               Open Part Requester

@@ -2,7 +2,16 @@ export type RequestStatus = 'Pending' | 'Approved' | 'Issued' | 'Rejected';
 
 export type ActiveTab = 'request' | 'history' | 'inventory';
 
-export type TopNavSection = 'dashboard' | 'requester' | 'storage' | 'products' | 'history';
+export type TopNavSection =
+  | 'dashboard'
+  | 'storage'
+  | 'requester'
+  | 'products'
+  | 'history'
+  | 'hrm'
+  | 'crm'
+  | 'erp'
+  | 'mes';
 
 export type RackStatus = 'empty' | 'partial' | 'full';
 
@@ -121,6 +130,92 @@ export interface StockMovement {
   createdAt: string;
 }
 
+// ---- HRM Types ----
+export type EmployeeStatus = 'Active' | 'On Leave' | 'Inactive';
+
+export interface HrmEmployee {
+  id: string;
+  orgId: 'pt-stn';
+  hrmid: string;
+  fullName: string;
+  department: string;
+  position: string;
+  shift: 'Shift 1' | 'Shift 2' | 'Shift 3' | 'Office';
+  status: EmployeeStatus;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface HrmAttendanceRecord {
+  id: string;
+  orgId: 'pt-stn';
+  employeeId: string;
+  hrmid: string;
+  employeeName: string;
+  department: string;
+  dateKey: string;
+  checkInTime: string;
+  checkOutTime: string;
+  status: 'Present' | 'Late' | 'Leave';
+  createdBy: string;
+  updatedAt: string;
+}
+
+// ---- CRM Types ----
+export type CrmStage = 'New' | 'Qualified' | 'Proposal' | 'Won' | 'Lost';
+
+export interface CrmLead {
+  id: string;
+  orgId: 'pt-stn';
+  company: string;
+  contactName: string;
+  sector: string;
+  dealValue: number;
+  stage: CrmStage;
+  ownerName: string;
+  notes: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+// ---- ERP Types ----
+export type ErpOrderType = 'PO' | 'SO';
+export type ErpOrderStatus = 'Draft' | 'Approved' | 'In Progress' | 'Completed';
+
+export interface ErpOrder {
+  id: string;
+  orgId: 'pt-stn';
+  orderNumber: string;
+  type: ErpOrderType;
+  counterparty: string;
+  category: string;
+  amount: number;
+  status: ErpOrderStatus;
+  dueDate: string;
+  notes: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+// ---- MES Types ----
+export type MesStatus = 'Queued' | 'Running' | 'QC Check' | 'Done';
+
+export interface MesWorkOrder {
+  id: string;
+  orgId: 'pt-stn';
+  woNumber: string;
+  productName: string;
+  lineName: string;
+  operatorName: string;
+  targetQty: number;
+  completedQty: number;
+  priority: 'Low' | 'Normal' | 'High';
+  status: MesStatus;
+  dueDate: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
 export interface ToastMessage {
   id: string;
   type: 'success' | 'error' | 'warning' | 'info';
@@ -159,3 +254,14 @@ export const WAREHOUSE_LOCATIONS = [
 export const FACTORY_AREAS = ['I-GA1', 'PIGB', 'I-GA2', 'PKG-B', 'ELC-1'] as const;
 
 export const ITEM_UNITS = ['PC', 'SET', 'BOX', 'UNIT', 'PAIR', 'MTR', 'ROLL'] as const;
+
+export const DEPARTMENTS = [
+  'DEVELOPMENT',
+  'PRODUCTION',
+  'WAREHOUSE',
+  'MAINTENANCE',
+  'QUALITY CONTROL',
+  'SALES & CRM',
+  'FINANCE & ERP',
+  'HUMAN RESOURCES',
+] as const;

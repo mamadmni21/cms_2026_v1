@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { Boxes, ClipboardList, History, PackageCheck, User as UserIcon } from 'lucide-react';
+import {
+  Boxes,
+  ClipboardList,
+  History,
+  LogOut,
+  PackageCheck,
+  User as UserIcon,
+} from 'lucide-react';
+import { AuthLoginScreen } from './components/AuthLoginScreen';
 import { ConfirmModal } from './components/ConfirmModal';
 import { WmsDashboard } from './components/Dashboard/WmsDashboard';
 import { HistoryTab } from './components/HistoryTab';
 import { InventoryTab } from './components/InventoryTab';
+import { CrmModule } from './components/Modules/CrmModule';
+import { ErpModule } from './components/Modules/ErpModule';
+import { HrmModule } from './components/Modules/HrmModule';
+import { MesModule } from './components/Modules/MesModule';
 import { CartPanel } from './components/RequestForm/CartPanel';
 import { ItemDetailsPanel } from './components/RequestForm/ItemDetailsPanel';
 import { ItemSearchPanel } from './components/RequestForm/ItemSearchPanel';
@@ -17,6 +29,13 @@ import {
   SEED_HISTORY,
   SEED_PARTS,
 } from './data/seedData';
+import {
+  SEED_ATTENDANCE,
+  SEED_CRM_LEADS,
+  SEED_EMPLOYEES,
+  SEED_ERP_ORDERS,
+  SEED_MES_WORK_ORDERS,
+} from './data/suiteSeedData';
 import { buildInitialRackMap } from './data/warehouseLayout';
 import {
   auth,
@@ -43,9 +62,33 @@ import {
 } from './lib/firestoreService';
 import { compressImageForFirestore, encodeFileForFirestore } from './lib/imageUtils';
 import {
+  deleteCrmLeadFromFirestore,
+  deleteEmployeeFromFirestore,
+  deleteErpOrderFromFirestore,
+  deleteMesWorkOrderFromFirestore,
+  fetchAttendanceFromFirestore,
+  fetchCrmLeadsFromFirestore,
+  fetchEmployeesFromFirestore,
+  fetchErpOrdersFromFirestore,
+  fetchMesWorkOrdersFromFirestore,
+  fetchRackMapFromFirestore,
+  saveAttendanceToFirestore,
+  saveCrmLeadToFirestore,
+  saveEmployeeToFirestore,
+  saveErpOrderToFirestore,
+  saveMesWorkOrderToFirestore,
+  saveRackMapToFirestore,
+  seedSuiteDataToFirestore,
+} from './lib/suiteFirestoreService';
+import {
   ActiveTab,
   CartItem,
+  CrmLead,
+  ErpOrder,
+  HrmAttendanceRecord,
+  HrmEmployee,
   MaterialRequest,
+  MesWorkOrder,
   PartRecord,
   RackStatus,
   RequestStatus,
@@ -62,6 +105,11 @@ const STORAGE_KEYS = {
   history: 'ptstn_wms_history_v1',
   profile: 'ptstn_wms_profile_v1',
   racks: 'ptstn_wms_racks_v1',
+  employees: 'ptstn_hrm_employees_v1',
+  attendance: 'ptstn_hrm_attendance_v1',
+  crmLeads: 'ptstn_crm_leads_v1',
+  erpOrders: 'ptstn_erp_orders_v1',
+  mesWorkOrders: 'ptstn_mes_work_orders_v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -95,6 +143,21 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile>(() =>
     readStorage<UserProfile>(STORAGE_KEYS.profile, DEFAULT_USER_PROFILE)
   );
+  const [employees, setEmployees] = useState<HrmEmployee[]>(() =>
+    readStorage<HrmEmployee[]>(STORAGE_KEYS.employees, SEED_EMPLOYEES)
+  );
+  const [attendance, setAttendance] = useState<HrmAttendanceRecord[]>(() =>
+    readStorage<HrmAttendanceRecord[]>(STORAGE_KEYS.attendance, SEED_ATTENDANCE)
+  );
+  const [crmLeads, setCrmLeads] = useState<CrmLead[]>(() =>
+    readStorage<CrmLead[]>(STORAGE_KEYS.crmLeads, SEED_CRM_LEADS)
+  );
+  const [erpOrders, setErpOrders] = useState<ErpOrder[]>(() =>
+    readStorage<ErpOrder[]>(STORAGE_KEYS.erpOrders, SEED_ERP_ORDERS)
+  );
+  const [mesWorkOrders, setMesWorkOrders] = useState<MesWorkOrder[]>(() =>
+    readStorage<MesWorkOrder[]>(STORAGE_KEYS.mesWorkOrders, SEED_MES_WORK_ORDERS)
+  );
 
   const [selectedPartId, setSelectedPartId] = useState<string | null>(SEED_PARTS[0].id);
   const [selectedCartIds, setSelectedCartIds] = useState<string[]>([]);
@@ -104,9 +167,15 @@ export default function App() {
 
   // Firebase Auth & automatic connection state
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [firebaseConnected, setFirebaseConnected] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [firestoreSeeded, setFirestoreSeeded] = useState(false);
+  const [remoteSuiteEmpty, setRemoteSuiteEmpty] = useState(false);
+  const [seedingSuite, setSeedingSuite] = useState(false);
 
   const pushToast = useCallback(
     (type: ToastMessage['type'], title: string, description?: string) => {
@@ -156,6 +225,26 @@ export default function App() {
     window.localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(profile));
   }, [profile]);
 
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.employees, JSON.stringify(employees));
+  }, [employees]);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.attendance, JSON.stringify(attendance));
+  }, [attendance]);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.crmLeads, JSON.stringify(crmLeads));
+  }, [crmLeads]);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.erpOrders, JSON.stringify(erpOrders));
+  }, [erpOrders]);
+
+  useEffect(() => {
+    window.localStorage.setItem(STORAGE_KEYS.mesWorkOrders, JSON.stringify(mesWorkOrders));
+  }, [mesWorkOrders]);
+
   // Automatic Firebase connection, catalog load, & Auth session listener
   useEffect(() => {
     let active = true;
@@ -197,20 +286,39 @@ export default function App() {
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      setAuthReady(true);
       if (!user) {
         setIsAdmin(false);
+        setRemoteSuiteEmpty(false);
         return;
       }
 
+      setAuthError(null);
       setFirebaseConnected(true);
       const adminFlag = await checkIsAdminUser(user.uid, user.email, user.emailVerified);
       setIsAdmin(adminFlag);
 
       try {
-        const [seeded, remoteRequests, remoteProfile] = await Promise.all([
+        const [
+          seeded,
+          remoteRequests,
+          remoteProfile,
+          remoteRacks,
+          remoteEmployees,
+          remoteAttendance,
+          remoteLeads,
+          remoteOrders,
+          remoteWorkOrders,
+        ] = await Promise.all([
           fetchSeedStatus(),
           fetchRequestsFromFirestore(adminFlag),
           fetchUserProfileFromFirestore(user.uid),
+          fetchRackMapFromFirestore().catch(() => null),
+          fetchEmployeesFromFirestore().catch(() => []),
+          fetchAttendanceFromFirestore().catch(() => []),
+          fetchCrmLeadsFromFirestore().catch(() => []),
+          fetchErpOrdersFromFirestore().catch(() => []),
+          fetchMesWorkOrdersFromFirestore().catch(() => []),
         ]);
 
         setFirestoreSeeded(seeded);
@@ -224,10 +332,27 @@ export default function App() {
           setProfile((prev) => ({
             ...prev,
             uid: user.uid,
-            fullName: prev.fullName || user.displayName || 'WAREHOUSE USER',
-            photoDataUrl: prev.photoDataUrl || user.photoURL || '',
+            fullName: user.displayName ? user.displayName.toUpperCase() : prev.fullName,
+            photoDataUrl: user.photoURL || prev.photoDataUrl,
           }));
         }
+
+        if (remoteRacks) {
+          setRackMap(remoteRacks);
+        }
+
+        const hasAnySuiteData =
+          remoteEmployees.length > 0 ||
+          remoteLeads.length > 0 ||
+          remoteOrders.length > 0 ||
+          remoteWorkOrders.length > 0;
+        setRemoteSuiteEmpty(!hasAnySuiteData);
+
+        if (remoteEmployees.length > 0) setEmployees(remoteEmployees);
+        if (remoteAttendance.length > 0) setAttendance(remoteAttendance);
+        if (remoteLeads.length > 0) setCrmLeads(remoteLeads);
+        if (remoteOrders.length > 0) setErpOrders(remoteOrders);
+        if (remoteWorkOrders.length > 0) setMesWorkOrders(remoteWorkOrders);
       } catch (err) {
         console.error('Failed syncing authenticated Firestore data:', err);
       }
@@ -256,19 +381,22 @@ export default function App() {
 
   // ---- Auth Actions ----
   const handleSignIn = async () => {
+    setSigningIn(true);
+    setAuthError(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      setPreviewMode(false);
       pushToast(
         'success',
-        'Connected to Firebase',
-        `Signed in as ${cred.user.email ?? cred.user.displayName} (${firebaseProjectId}).`
+        'Signed in with Google',
+        `Connected as ${cred.user.email ?? cred.user.displayName} (${firebaseProjectId}).`
       );
     } catch (err) {
-      pushToast(
-        'error',
-        'Sign-in failed',
-        err instanceof Error ? err.message : 'Unable to complete Google sign-in.'
-      );
+      const msg = err instanceof Error ? err.message : 'Unable to complete Google sign-in.';
+      setAuthError(msg);
+      pushToast('error', 'Sign-in failed', msg);
+    } finally {
+      setSigningIn(false);
     }
   };
 
@@ -276,7 +404,9 @@ export default function App() {
     try {
       await signOut(auth);
       setIsAdmin(false);
-      pushToast('info', 'Signed out', 'Returned to local workspace mode.');
+      setPreviewMode(false);
+      setActiveSection('dashboard');
+      pushToast('info', 'Signed out', 'You have been signed out of your Google session.');
     } catch (err) {
       pushToast('error', 'Sign-out failed', err instanceof Error ? err.message : undefined);
     }
@@ -715,7 +845,15 @@ export default function App() {
 
   const handleUpdateRackStatus = useCallback(
     (slotKey: string, status: RackStatus) => {
-      setRackMap((prev) => ({ ...prev, [slotKey]: status }));
+      setRackMap((prev) => {
+        const next = { ...prev, [slotKey]: status };
+        if (firebaseUser) {
+          void saveRackMapToFirestore(next).catch((err) => {
+            console.error('Rack sync failed:', err);
+          });
+        }
+        return next;
+      });
       pushToast(
         'success',
         `Bin ${slotKey} updated`,
@@ -724,8 +862,173 @@ export default function App() {
         }.`
       );
     },
-    [pushToast]
+    [firebaseUser, pushToast]
   );
+
+  // ---- Suite CRUD Handlers (HRM, CRM, ERP, MES) ----
+  const handleSeedSuite = async () => {
+    if (!firebaseUser) return;
+    setSeedingSuite(true);
+    try {
+      await seedSuiteDataToFirestore({
+        rackMap,
+        employees,
+        attendance,
+        leads: crmLeads,
+        orders: erpOrders,
+        workOrders: mesWorkOrders,
+      });
+      setRemoteSuiteEmpty(false);
+      pushToast(
+        'success',
+        'Suite data saved to Firestore',
+        'All WMS racks, HRM, CRM, ERP, and MES records are now synced.'
+      );
+    } catch (err) {
+      pushToast(
+        'error',
+        'Suite sync failed',
+        err instanceof Error ? err.message : 'Unable to save suite data to Firestore.'
+      );
+    } finally {
+      setSeedingSuite(false);
+    }
+  };
+
+  const handleSaveEmployee = async (emp: HrmEmployee) => {
+    try {
+      const next: HrmEmployee = {
+        ...emp,
+        updatedAt: new Date().toISOString(),
+        updatedBy: firebaseUser?.uid ?? profile.uid,
+      };
+      if (firebaseUser) await saveEmployeeToFirestore(next);
+      setEmployees((prev) =>
+        prev.some((e) => e.id === next.id)
+          ? prev.map((e) => (e.id === next.id ? next : e))
+          : [next, ...prev]
+      );
+      pushToast('success', 'Employee saved', `${next.fullName} (${next.hrmid})`);
+    } catch (err) {
+      pushToast('error', 'Save failed', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleDeleteEmployee = async (id: string) => {
+    try {
+      if (firebaseUser) await deleteEmployeeFromFirestore(id);
+      setEmployees((prev) => prev.filter((e) => e.id !== id));
+      pushToast('info', 'Employee removed');
+    } catch (err) {
+      pushToast('error', 'Delete failed', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleSaveAttendance = async (rec: HrmAttendanceRecord) => {
+    try {
+      const next: HrmAttendanceRecord = {
+        ...rec,
+        createdBy: firebaseUser?.uid ?? profile.uid,
+        updatedAt: new Date().toISOString(),
+      };
+      if (firebaseUser) await saveAttendanceToFirestore(next);
+      setAttendance((prev) =>
+        prev.some((a) => a.id === next.id)
+          ? prev.map((a) => (a.id === next.id ? next : a))
+          : [next, ...prev]
+      );
+      pushToast('success', 'Attendance recorded', `${next.employeeName} · ${next.status}`);
+    } catch (err) {
+      pushToast('error', 'Attendance failed', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleSaveCrmLead = async (lead: CrmLead) => {
+    try {
+      const next: CrmLead = {
+        ...lead,
+        updatedAt: new Date().toISOString(),
+        updatedBy: firebaseUser?.uid ?? profile.uid,
+      };
+      if (firebaseUser) await saveCrmLeadToFirestore(next);
+      setCrmLeads((prev) =>
+        prev.some((l) => l.id === next.id)
+          ? prev.map((l) => (l.id === next.id ? next : l))
+          : [next, ...prev]
+      );
+      pushToast('success', 'CRM lead saved', `${next.company} (${next.stage})`);
+    } catch (err) {
+      pushToast('error', 'Save failed', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleDeleteCrmLead = async (id: string) => {
+    try {
+      if (firebaseUser) await deleteCrmLeadFromFirestore(id);
+      setCrmLeads((prev) => prev.filter((l) => l.id !== id));
+      pushToast('info', 'CRM lead deleted');
+    } catch (err) {
+      pushToast('error', 'Delete failed', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleSaveErpOrder = async (order: ErpOrder) => {
+    try {
+      const next: ErpOrder = {
+        ...order,
+        updatedAt: new Date().toISOString(),
+        updatedBy: firebaseUser?.uid ?? profile.uid,
+      };
+      if (firebaseUser) await saveErpOrderToFirestore(next);
+      setErpOrders((prev) =>
+        prev.some((o) => o.id === next.id)
+          ? prev.map((o) => (o.id === next.id ? next : o))
+          : [next, ...prev]
+      );
+      pushToast('success', 'ERP order saved', `${next.orderNumber} (${next.status})`);
+    } catch (err) {
+      pushToast('error', 'Save failed', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleDeleteErpOrder = async (id: string) => {
+    try {
+      if (firebaseUser) await deleteErpOrderFromFirestore(id);
+      setErpOrders((prev) => prev.filter((o) => o.id !== id));
+      pushToast('info', 'ERP order deleted');
+    } catch (err) {
+      pushToast('error', 'Delete failed', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleSaveMesWorkOrder = async (wo: MesWorkOrder) => {
+    try {
+      const next: MesWorkOrder = {
+        ...wo,
+        updatedAt: new Date().toISOString(),
+        updatedBy: firebaseUser?.uid ?? profile.uid,
+      };
+      if (firebaseUser) await saveMesWorkOrderToFirestore(next);
+      setMesWorkOrders((prev) =>
+        prev.some((w) => w.id === next.id)
+          ? prev.map((w) => (w.id === next.id ? next : w))
+          : [next, ...prev]
+      );
+      pushToast('success', 'Work order updated', `${next.woNumber} (${next.status})`);
+    } catch (err) {
+      pushToast('error', 'Save failed', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleDeleteMesWorkOrder = async (id: string) => {
+    try {
+      if (firebaseUser) await deleteMesWorkOrderFromFirestore(id);
+      setMesWorkOrders((prev) => prev.filter((w) => w.id !== id));
+      pushToast('info', 'Work order deleted');
+    } catch (err) {
+      pushToast('error', 'Delete failed', err instanceof Error ? err.message : undefined);
+    }
+  };
 
   const handleRequestPartFromRack = useCallback((part: PartRecord) => {
     setSelectedPartId(part.id);
@@ -733,13 +1036,48 @@ export default function App() {
     setActiveSection('requester');
   }, []);
 
+  const crmPipelineValue = useMemo(
+    () => crmLeads.filter((l) => l.stage !== 'Lost').reduce((sum, l) => sum + l.dealValue, 0),
+    [crmLeads]
+  );
+
+  const mesActiveCount = useMemo(
+    () => mesWorkOrders.filter((w) => w.status !== 'Done').length,
+    [mesWorkOrders]
+  );
+
   const navItems: Array<{ id: TopNavSection; label: string }> = [
     { id: 'dashboard', label: 'Dashboard' },
-    { id: 'storage', label: 'Storage Management' },
+    { id: 'storage', label: 'WMS' },
     { id: 'requester', label: 'Part Requester' },
-    { id: 'products', label: 'Products' },
-    { id: 'history', label: 'History' },
+    { id: 'hrm', label: 'HRM' },
+    { id: 'crm', label: 'CRM' },
+    { id: 'erp', label: 'ERP' },
+    { id: 'mes', label: 'MES' },
   ];
+
+  // Brief boot guard until Firebase Auth resolves current session
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#f4f1ee] flex items-center justify-center p-6">
+        <div className="bg-white border border-stone-200 rounded-2xl px-6 py-4 shadow-xs text-xs font-medium text-stone-600">
+          Loading PT Sepuh Trismatek Nusa workspace...
+        </div>
+      </div>
+    );
+  }
+
+  // Show Google Sign-In screen when signed out and not exploring preview mode
+  if (!firebaseUser && !previewMode) {
+    return (
+      <AuthLoginScreen
+        onSignIn={handleSignIn}
+        onContinueLocal={() => setPreviewMode(true)}
+        signingIn={signingIn}
+        errorMessage={authError}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f1ee] text-stone-900">
@@ -766,23 +1104,26 @@ export default function App() {
               <rect x="22.5" y="8" width="2.5" height="8" rx="1.25" fill="#fb923c" />
             </svg>
             <span className="text-base font-semibold tracking-tight text-stone-900">
-              PT STN WMS
+              PT STN Suite
             </span>
           </button>
 
           {/* Centered Single-Line Navigation Menu */}
           <nav
-            className="hidden md:flex items-center gap-1 p-1 bg-stone-200/60 border border-stone-200/80 rounded-xl"
-            aria-label="Primary WMS menu"
+            className="hidden md:flex items-center gap-1 p-1 bg-stone-200/60 border border-stone-200/80 rounded-xl overflow-x-auto"
+            aria-label="Primary company menu"
           >
             {navItems.map((item) => {
-              const active = activeSection === item.id;
+              const active =
+                activeSection === item.id ||
+                (item.id === 'storage' &&
+                  (activeSection === 'products' || activeSection === 'history'));
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setActiveSection(item.id)}
-                  className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     active
                       ? 'bg-white text-stone-900 shadow-xs font-semibold'
                       : 'text-stone-600 hover:text-stone-900'
@@ -794,33 +1135,56 @@ export default function App() {
             })}
           </nav>
 
-          {/* User Profile Avatar */}
+          {/* Google Account Session & Profile Controls */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveSection('requester');
-                setActiveTab('request');
-              }}
-              title={
-                firebaseUser
-                  ? `${profile.fullName} · ${firebaseUser.email ?? ''}`
-                  : `${profile.fullName} · Profile`
-              }
-              aria-label="Open Profile"
-              className="w-9 h-9 rounded-full overflow-hidden border border-stone-300 bg-white flex items-center justify-center shadow-xs hover:ring-2 hover:ring-[#ff6b35]/40 transition-all"
-            >
-              {profile.photoDataUrl ? (
-                <img
-                  src={profile.photoDataUrl}
-                  alt={profile.fullName}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <UserIcon className="w-4 h-4 text-stone-600" />
-              )}
-            </button>
+            {firebaseUser ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveSection('requester');
+                    setActiveTab('request');
+                  }}
+                  title={`${profile.fullName} · ${firebaseUser.email ?? ''}`}
+                  aria-label="Open Profile"
+                  className="w-8 h-8 rounded-full overflow-hidden border border-stone-300 bg-white flex items-center justify-center shadow-xs hover:ring-2 hover:ring-[#ff6b35]/40 transition-all cursor-pointer"
+                >
+                  {firebaseUser.photoURL || profile.photoDataUrl ? (
+                    <img
+                      src={firebaseUser.photoURL || profile.photoDataUrl}
+                      alt={profile.fullName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <UserIcon className="w-4 h-4 text-stone-600" />
+                  )}
+                </button>
+                <span className="hidden lg:inline text-xs font-medium text-stone-700 max-w-[140px] truncate">
+                  {firebaseUser.displayName || firebaseUser.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  title="Sign out"
+                  aria-label="Sign out"
+                  className="h-8 px-2.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sign Out</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSignIn}
+                disabled={signingIn}
+                className="h-8 px-3 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <UserIcon className="w-3.5 h-3.5" />
+                {signingIn ? 'Signing in...' : 'Sign in with Google'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -856,6 +1220,15 @@ export default function App() {
             parts={parts}
             requests={history}
             rackMap={rackMap}
+            employeeCount={employees.length}
+            crmPipelineValue={crmPipelineValue}
+            crmLeadCount={crmLeads.length}
+            erpOrderCount={erpOrders.length}
+            mesActiveCount={mesActiveCount}
+            isSignedIn={Boolean(firebaseUser)}
+            showSeedSuiteButton={remoteSuiteEmpty}
+            seedingSuite={seedingSuite}
+            onSeedSuite={handleSeedSuite}
             onNavigate={(section) => setActiveSection(section)}
             onUpdateRackStatus={handleUpdateRackStatus}
             onRequestPart={handleRequestPartFromRack}
@@ -868,6 +1241,7 @@ export default function App() {
             parts={parts}
             onUpdateRackStatus={handleUpdateRackStatus}
             onRequestPart={handleRequestPartFromRack}
+            onNavigate={(section) => setActiveSection(section)}
           />
         )}
 
@@ -894,6 +1268,44 @@ export default function App() {
             onLoadRequestDetails={handleLoadRequestDetails}
             onUpdateStatus={handleUpdateRequestStatus}
             onUploadAttachment={handleUploadRequestAttachment}
+          />
+        )}
+
+        {activeSection === 'hrm' && (
+          <HrmModule
+            employees={employees}
+            attendance={attendance}
+            isSignedIn={Boolean(firebaseUser)}
+            onSaveEmployee={handleSaveEmployee}
+            onDeleteEmployee={handleDeleteEmployee}
+            onSaveAttendance={handleSaveAttendance}
+          />
+        )}
+
+        {activeSection === 'crm' && (
+          <CrmModule
+            leads={crmLeads}
+            isSignedIn={Boolean(firebaseUser)}
+            onSaveLead={handleSaveCrmLead}
+            onDeleteLead={handleDeleteCrmLead}
+          />
+        )}
+
+        {activeSection === 'erp' && (
+          <ErpModule
+            orders={erpOrders}
+            isSignedIn={Boolean(firebaseUser)}
+            onSaveOrder={handleSaveErpOrder}
+            onDeleteOrder={handleDeleteErpOrder}
+          />
+        )}
+
+        {activeSection === 'mes' && (
+          <MesModule
+            workOrders={mesWorkOrders}
+            isSignedIn={Boolean(firebaseUser)}
+            onSaveWorkOrder={handleSaveMesWorkOrder}
+            onDeleteWorkOrder={handleDeleteMesWorkOrder}
           />
         )}
 

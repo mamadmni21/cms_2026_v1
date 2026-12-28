@@ -400,5 +400,208 @@ service cloud.firestore {
 
       allow update, delete: if false;
     }
+
+    // ---- Suite Validation Helpers ----
+    function isValidRackLayout(data) {
+      return data.orgId is string && data.orgId == 'pt-stn'
+        && data.slots is map && data.slots.size() <= 500
+        && data.updatedAt is timestamp
+        && isNonEmptyString(data.updatedBy, 1, 128);
+    }
+
+    function isValidEmployee(data) {
+      return data.orgId is string && data.orgId == 'pt-stn'
+        && isNonEmptyString(data.hrmid, 1, 40)
+        && isNonEmptyString(data.fullName, 1, 120)
+        && isNonEmptyString(data.department, 1, 80)
+        && isNonEmptyString(data.position, 1, 80)
+        && data.shift is string && data.shift in ['Shift 1', 'Shift 2', 'Shift 3', 'Office']
+        && data.status is string && data.status in ['Active', 'On Leave', 'Inactive']
+        && data.updatedAt is timestamp
+        && isNonEmptyString(data.updatedBy, 1, 128);
+    }
+
+    function isValidAttendance(data) {
+      return data.orgId is string && data.orgId == 'pt-stn'
+        && isValidId(data.employeeId)
+        && isNonEmptyString(data.hrmid, 1, 40)
+        && isNonEmptyString(data.employeeName, 1, 120)
+        && isNonEmptyString(data.department, 1, 80)
+        && isNonEmptyString(data.dateKey, 8, 16)
+        && isBoundedString(data.checkInTime, 16)
+        && isBoundedString(data.checkOutTime, 16)
+        && data.status is string && data.status in ['Present', 'Late', 'Leave']
+        && isNonEmptyString(data.createdBy, 1, 128)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCrmLead(data) {
+      return data.orgId is string && data.orgId == 'pt-stn'
+        && isNonEmptyString(data.company, 1, 140)
+        && isNonEmptyString(data.contactName, 1, 120)
+        && isBoundedString(data.sector, 80)
+        && data.dealValue is number && data.dealValue >= 0 && data.dealValue <= 1000000000
+        && data.stage is string && data.stage in ['New', 'Qualified', 'Proposal', 'Won', 'Lost']
+        && isBoundedString(data.ownerName, 120)
+        && isBoundedString(data.notes, 400)
+        && data.updatedAt is timestamp
+        && isNonEmptyString(data.updatedBy, 1, 128);
+    }
+
+    function isValidErpOrder(data) {
+      return data.orgId is string && data.orgId == 'pt-stn'
+        && isNonEmptyString(data.orderNumber, 2, 60)
+        && data.type is string && data.type in ['PO', 'SO']
+        && isNonEmptyString(data.counterparty, 1, 140)
+        && isBoundedString(data.category, 80)
+        && data.amount is number && data.amount >= 0 && data.amount <= 1000000000
+        && data.status is string && data.status in ['Draft', 'Approved', 'In Progress', 'Completed']
+        && isBoundedString(data.dueDate, 20)
+        && isBoundedString(data.notes, 400)
+        && data.updatedAt is timestamp
+        && isNonEmptyString(data.updatedBy, 1, 128);
+    }
+
+    function isValidMesWorkOrder(data) {
+      return data.orgId is string && data.orgId == 'pt-stn'
+        && isNonEmptyString(data.woNumber, 2, 60)
+        && isNonEmptyString(data.productName, 2, 140)
+        && isNonEmptyString(data.lineName, 1, 40)
+        && isBoundedString(data.operatorName, 120)
+        && data.targetQty is number && data.targetQty >= 1 && data.targetQty <= 1000000
+        && data.completedQty is number && data.completedQty >= 0 && data.completedQty <= 1000000
+        && data.priority is string && data.priority in ['Low', 'Normal', 'High']
+        && data.status is string && data.status in ['Queued', 'Running', 'QC Check', 'Done']
+        && isBoundedString(data.dueDate, 20)
+        && data.updatedAt is timestamp
+        && isNonEmptyString(data.updatedBy, 1, 128);
+    }
+
+    // ---- WMS Shared Rack Layout ----
+    match /wmsRacks/{docId} {
+      allow get: if isValidId(docId) && docId == 'layout' && existing().orgId == 'pt-stn';
+      allow list: if false;
+      allow create: if isValidId(docId) && docId == 'layout'
+        && isVerified()
+        && isValidRackLayout(incoming())
+        && incoming().keys().hasAll(['orgId', 'slots', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['orgId', 'slots', 'updatedAt', 'updatedBy'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && docId == 'layout'
+        && isVerified()
+        && isValidRackLayout(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['slots', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
+    }
+
+    // ---- HRM Employees ----
+    match /hrmEmployees/{empId} {
+      allow get: if isValidId(empId) && isSignedIn() && existing().orgId == 'pt-stn';
+      allow list: if isSignedIn() && existing().orgId == 'pt-stn';
+      allow create: if isValidId(empId)
+        && isVerified()
+        && isValidEmployee(incoming())
+        && incoming().keys().hasAll(['orgId', 'hrmid', 'fullName', 'department', 'position', 'shift', 'status', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['orgId', 'hrmid', 'fullName', 'department', 'position', 'shift', 'status', 'updatedAt', 'updatedBy'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(empId)
+        && isVerified()
+        && isValidEmployee(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['hrmid', 'fullName', 'department', 'position', 'shift', 'status', 'updatedAt', 'updatedBy']);
+      allow delete: if isValidId(empId) && isVerified();
+    }
+
+    // ---- HRM Attendance ----
+    match /hrmAttendance/{recId} {
+      allow get: if isValidId(recId) && isSignedIn() && existing().orgId == 'pt-stn';
+      allow list: if isSignedIn() && existing().orgId == 'pt-stn';
+      allow create: if isValidId(recId)
+        && isVerified()
+        && isValidAttendance(incoming())
+        && incoming().keys().hasAll(['orgId', 'employeeId', 'hrmid', 'employeeName', 'department', 'dateKey', 'checkInTime', 'checkOutTime', 'status', 'createdBy', 'updatedAt'])
+        && incoming().keys().hasOnly(['orgId', 'employeeId', 'hrmid', 'employeeName', 'department', 'dateKey', 'checkInTime', 'checkOutTime', 'status', 'createdBy', 'updatedAt'])
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(recId)
+        && isVerified()
+        && isValidAttendance(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().employeeId == existing().employeeId
+        && incoming().createdBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['checkInTime', 'checkOutTime', 'status', 'createdBy', 'updatedAt']);
+      allow delete: if isValidId(recId) && isAdmin();
+    }
+
+    // ---- CRM Leads & Pipeline ----
+    match /crmLeads/{leadId} {
+      allow get: if isValidId(leadId) && isSignedIn() && existing().orgId == 'pt-stn';
+      allow list: if isSignedIn() && existing().orgId == 'pt-stn';
+      allow create: if isValidId(leadId)
+        && isVerified()
+        && isValidCrmLead(incoming())
+        && incoming().keys().hasAll(['orgId', 'company', 'contactName', 'sector', 'dealValue', 'stage', 'ownerName', 'notes', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['orgId', 'company', 'contactName', 'sector', 'dealValue', 'stage', 'ownerName', 'notes', 'updatedAt', 'updatedBy'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(leadId)
+        && isVerified()
+        && isValidCrmLead(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['company', 'contactName', 'sector', 'dealValue', 'stage', 'ownerName', 'notes', 'updatedAt', 'updatedBy']);
+      allow delete: if isValidId(leadId) && isVerified();
+    }
+
+    // ---- ERP Orders (PO / SO) ----
+    match /erpOrders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && existing().orgId == 'pt-stn';
+      allow list: if isSignedIn() && existing().orgId == 'pt-stn';
+      allow create: if isValidId(orderId)
+        && isVerified()
+        && isValidErpOrder(incoming())
+        && incoming().keys().hasAll(['orgId', 'orderNumber', 'type', 'counterparty', 'category', 'amount', 'status', 'dueDate', 'notes', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['orgId', 'orderNumber', 'type', 'counterparty', 'category', 'amount', 'status', 'dueDate', 'notes', 'updatedAt', 'updatedBy'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isVerified()
+        && isValidErpOrder(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['orderNumber', 'type', 'counterparty', 'category', 'amount', 'status', 'dueDate', 'notes', 'updatedAt', 'updatedBy']);
+      allow delete: if isValidId(orderId) && isVerified();
+    }
+
+    // ---- MES Production Work Orders ----
+    match /mesWorkOrders/{woId} {
+      allow get: if isValidId(woId) && isSignedIn() && existing().orgId == 'pt-stn';
+      allow list: if isSignedIn() && existing().orgId == 'pt-stn';
+      allow create: if isValidId(woId)
+        && isVerified()
+        && isValidMesWorkOrder(incoming())
+        && incoming().keys().hasAll(['orgId', 'woNumber', 'productName', 'lineName', 'operatorName', 'targetQty', 'completedQty', 'priority', 'status', 'dueDate', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['orgId', 'woNumber', 'productName', 'lineName', 'operatorName', 'targetQty', 'completedQty', 'priority', 'status', 'dueDate', 'updatedAt', 'updatedBy'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(woId)
+        && isVerified()
+        && isValidMesWorkOrder(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['woNumber', 'productName', 'lineName', 'operatorName', 'targetQty', 'completedQty', 'priority', 'status', 'dueDate', 'updatedAt', 'updatedBy']);
+      allow delete: if isValidId(woId) && isVerified();
+    }
   }
 }

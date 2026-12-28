@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { Boxes, ClipboardList, History } from 'lucide-react';
 import { getRackStats, RACK_BANKS } from '../data/warehouseLayout';
-import { PartRecord, RackStatus } from '../types/wms';
+import { PartRecord, RackStatus, TopNavSection } from '../types/wms';
 import { WarehouseLayoutGrid } from './Dashboard/WarehouseLayoutGrid';
 
 interface StorageManagementViewProps {
@@ -8,6 +9,7 @@ interface StorageManagementViewProps {
   parts: PartRecord[];
   onUpdateRackStatus: (slotKey: string, status: RackStatus) => void;
   onRequestPart: (part: PartRecord) => void;
+  onNavigate?: (section: TopNavSection) => void;
 }
 
 export function StorageManagementView({
@@ -15,12 +17,48 @@ export function StorageManagementView({
   parts,
   onUpdateRackStatus,
   onRequestPart,
+  onNavigate,
 }: StorageManagementViewProps) {
   const [selectedBank, setSelectedBank] = useState<'ALL' | string>('ALL');
   const stats = getRackStats(rackMap);
 
   return (
     <div className="space-y-4">
+      {onNavigate && (
+        <div className="bg-white border border-stone-200/90 rounded-2xl p-2 shadow-xs flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#ff6b35] text-white inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Boxes className="w-3.5 h-3.5" />
+            Rack Map
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('products')}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg text-stone-700 hover:bg-stone-100 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+          >
+            <Boxes className="w-3.5 h-3.5 text-stone-500" />
+            Products &amp; Stock
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('history')}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg text-stone-700 hover:bg-stone-100 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+          >
+            <History className="w-3.5 h-3.5 text-stone-500" />
+            Request History
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('requester')}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg text-[#00838f] hover:bg-cyan-50 inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ml-auto"
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            Open Part Requester
+          </button>
+        </div>
+      )}
       {/* KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white border border-stone-200 rounded-2xl p-4 shadow-xs">

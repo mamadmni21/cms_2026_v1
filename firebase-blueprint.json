@@ -173,6 +173,111 @@
         "seededAt": { "type": "string", "format": "date-time" }
       },
       "required": ["seeded", "count", "seededBy", "seededAt"]
+    },
+    "WmsRackLayout": {
+      "title": "WmsRackLayout",
+      "description": "Shared warehouse rack occupancy state map (24 lines x 17 rows).",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["pt-stn"] },
+        "slots": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["orgId", "slots", "updatedAt", "updatedBy"]
+    },
+    "HrmEmployee": {
+      "title": "HrmEmployee",
+      "description": "Company employee directory record.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["pt-stn"] },
+        "hrmid": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "position": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shift": { "type": "string", "enum": ["Shift 1", "Shift 2", "Shift 3", "Office"] },
+        "status": { "type": "string", "enum": ["Active", "On Leave", "Inactive"] },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["orgId", "hrmid", "fullName", "department", "position", "shift", "status", "updatedAt", "updatedBy"]
+    },
+    "HrmAttendance": {
+      "title": "HrmAttendance",
+      "description": "Daily employee attendance log entry.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["pt-stn"] },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hrmid": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "employeeName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dateKey": { "type": "string", "minLength": 8, "maxLength": 16 },
+        "checkInTime": { "type": "string", "maxLength": 16 },
+        "checkOutTime": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "enum": ["Present", "Late", "Leave"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "employeeId", "hrmid", "employeeName", "department", "dateKey", "checkInTime", "checkOutTime", "status", "createdBy", "updatedAt"]
+    },
+    "CrmLead": {
+      "title": "CrmLead",
+      "description": "Sales pipeline customer/deal record.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["pt-stn"] },
+        "company": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "contactName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sector": { "type": "string", "maxLength": 80 },
+        "dealValue": { "type": "number" },
+        "stage": { "type": "string", "enum": ["New", "Qualified", "Proposal", "Won", "Lost"] },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["orgId", "company", "contactName", "sector", "dealValue", "stage", "ownerName", "notes", "updatedAt", "updatedBy"]
+    },
+    "ErpOrder": {
+      "title": "ErpOrder",
+      "description": "ERP Purchase Order (PO) or Sales Order (SO).",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["pt-stn"] },
+        "orderNumber": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "type": { "type": "string", "enum": ["PO", "SO"] },
+        "counterparty": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 80 },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Draft", "Approved", "In Progress", "Completed"] },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["orgId", "orderNumber", "type", "counterparty", "category", "amount", "status", "dueDate", "notes", "updatedAt", "updatedBy"]
+    },
+    "MesWorkOrder": {
+      "title": "MesWorkOrder",
+      "description": "MES shop-floor production work order.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "enum": ["pt-stn"] },
+        "woNumber": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "productName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "lineName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "operatorName": { "type": "string", "maxLength": 120 },
+        "targetQty": { "type": "number" },
+        "completedQty": { "type": "number" },
+        "priority": { "type": "string", "enum": ["Low", "Normal", "High"] },
+        "status": { "type": "string", "enum": ["Queued", "Running", "QC Check", "Done"] },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["orgId", "woNumber", "productName", "lineName", "operatorName", "targetQty", "completedQty", "priority", "status", "dueDate", "updatedAt", "updatedBy"]
     }
   },
   "firestore": {
@@ -207,6 +312,30 @@
     "/appMeta/{docId}": {
       "schema": { "$ref": "#/entities/SeedMeta" },
       "description": "One-time seeding sentinel document."
+    },
+    "/wmsRacks/{docId}": {
+      "schema": { "$ref": "#/entities/WmsRackLayout" },
+      "description": "Shared warehouse rack layout state map."
+    },
+    "/hrmEmployees/{empId}": {
+      "schema": { "$ref": "#/entities/HrmEmployee" },
+      "description": "HRM employee directory records."
+    },
+    "/hrmAttendance/{recId}": {
+      "schema": { "$ref": "#/entities/HrmAttendance" },
+      "description": "HRM daily attendance logs."
+    },
+    "/crmLeads/{leadId}": {
+      "schema": { "$ref": "#/entities/CrmLead" },
+      "description": "CRM sales pipeline and customer leads."
+    },
+    "/erpOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/ErpOrder" },
+      "description": "ERP purchase and sales orders."
+    },
+    "/mesWorkOrders/{woId}": {
+      "schema": { "$ref": "#/entities/MesWorkOrder" },
+      "description": "MES production work orders."
     }
   }
 }
