@@ -196,19 +196,29 @@ export function ProfilePanel({
             <button
               type="button"
               onClick={onSignOut}
-              className="w-full h-8 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-md transition-colors whitespace-nowrap"
+              className="w-full h-9 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md transition-colors whitespace-nowrap cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               Sign Out
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="w-full text-[11px] font-medium text-[#00838f] hover:underline text-left py-0.5"
-            >
-              Sign in with Google for cloud writes
-            </button>
+            <div className="space-y-1.5 pt-1">
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="w-full h-8 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-[#0097a7] hover:bg-[#00838f] rounded-md transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Sign in with Google
+              </button>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="w-full h-8 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sign Out to Sign-In Page
+              </button>
+            </div>
           )}
         </div>
       </div>

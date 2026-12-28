@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   Boxes,
+  ChevronDown,
   ClipboardList,
   History,
   LogOut,
@@ -163,6 +164,8 @@ export default function App() {
   const [selectedCartIds, setSelectedCartIds] = useState<string[]>([]);
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Firebase Auth & automatic connection state
@@ -400,13 +403,35 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setProfileMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [profileMenuOpen]);
+
   const handleSignOut = async () => {
+    setProfileMenuOpen(false);
     try {
-      await signOut(auth);
+      if (auth.currentUser) {
+        await signOut(auth);
+      }
+      setFirebaseUser(null);
       setIsAdmin(false);
       setPreviewMode(false);
       setActiveSection('dashboard');
-      pushToast('info', 'Signed out', 'You have been signed out of your Google session.');
+      pushToast('info', 'Signed out', 'Returned to the sign-in page.');
     } catch (err) {
       pushToast('error', 'Sign-out failed', err instanceof Error ? err.message : undefined);
     }
@@ -1135,55 +1160,118 @@ export default function App() {
             })}
           </nav>
 
-          {/* Google Account Session & Profile Controls */}
-          <div className="flex items-center gap-2 shrink-0">
-            {firebaseUser ? (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveSection('requester');
-                    setActiveTab('request');
-                  }}
-                  title={`${profile.fullName} · ${firebaseUser.email ?? ''}`}
-                  aria-label="Open Profile"
-                  className="w-8 h-8 rounded-full overflow-hidden border border-stone-300 bg-white flex items-center justify-center shadow-xs hover:ring-2 hover:ring-[#ff6b35]/40 transition-all cursor-pointer"
-                >
-                  {firebaseUser.photoURL || profile.photoDataUrl ? (
-                    <img
-                      src={firebaseUser.photoURL || profile.photoDataUrl}
-                      alt={profile.fullName}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <UserIcon className="w-4 h-4 text-stone-600" />
-                  )}
-                </button>
-                <span className="hidden lg:inline text-xs font-medium text-stone-700 max-w-[140px] truncate">
-                  {firebaseUser.displayName || firebaseUser.email}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="h-8 px-2.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Sign Out</span>
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSignIn}
-                disabled={signingIn}
-                className="h-8 px-3 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+          {/* Google Account Session & Profile Menu */}
+          <div className="relative flex items-center gap-2 shrink-0" ref={profileMenuRef}>
+            <button
+              type="button"
+              onClick={() => setProfileMenuOpen((open) => !open)}
+              aria-expanded={profileMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Open user profile menu"
+              className="flex items-center gap-2 pl-1 pr-2 py-1 rounded-full border border-stone-200 bg-white hover:bg-stone-50 shadow-xs transition-colors cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-full overflow-hidden border border-stone-200 bg-stone-100 flex items-center justify-center shrink-0">
+                {firebaseUser?.photoURL || profile.photoDataUrl ? (
+                  <img
+                    src={firebaseUser?.photoURL || profile.photoDataUrl}
+                    alt={profile.fullName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <UserIcon className="w-3.5 h-3.5 text-stone-600" />
+                )}
+              </span>
+              <span className="hidden lg:inline text-xs font-medium text-stone-800 max-w-[130px] truncate">
+                {firebaseUser?.displayName || profile.fullName}
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              title="Sign out to sign-in page"
+              aria-label="Sign out"
+              className="h-8 px-2.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
+
+            {profileMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-full mt-2 w-64 bg-white border border-stone-200 rounded-2xl shadow-lg p-3 z-50 space-y-2.5"
               >
-                <UserIcon className="w-3.5 h-3.5" />
-                {signingIn ? 'Signing in...' : 'Sign in with Google'}
-              </button>
+                <div className="flex items-center gap-2.5 pb-2.5 border-b border-stone-100">
+                  <span className="w-10 h-10 rounded-full overflow-hidden border border-stone-200 bg-stone-100 flex items-center justify-center shrink-0">
+                    {firebaseUser?.photoURL || profile.photoDataUrl ? (
+                      <img
+                        src={firebaseUser?.photoURL || profile.photoDataUrl}
+                        alt={profile.fullName}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <UserIcon className="w-4 h-4 text-stone-600" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-stone-900 truncate">
+                      {firebaseUser?.displayName || profile.fullName}
+                    </p>
+                    <p className="text-[11px] text-stone-500 truncate">
+                      {firebaseUser?.email || 'Local Preview Mode'}
+                    </p>
+                    <p className="text-[10px] font-mono text-stone-400 truncate mt-0.5">
+                      {profile.hrmid} · {profile.department}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      setActiveSection('requester');
+                      setActiveTab('request');
+                    }}
+                    className="w-full h-8 px-2.5 rounded-lg text-left text-xs font-medium text-stone-700 hover:bg-stone-100 flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <UserIcon className="w-3.5 h-3.5 text-stone-500" />
+                    View / Edit Profile
+                  </button>
+
+                  {!firebaseUser && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        void handleSignIn();
+                      }}
+                      disabled={signingIn}
+                      className="w-full h-8 px-2.5 rounded-lg text-left text-xs font-semibold text-[#00838f] hover:bg-cyan-50 flex items-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <UserIcon className="w-3.5 h-3.5" />
+                      {signingIn ? 'Signing in...' : 'Sign in with Google'}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handleSignOut}
+                    className="w-full h-9 px-2.5 rounded-lg text-left text-xs font-semibold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Sign Out to Sign-In Page
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>
@@ -1468,13 +1556,9 @@ export default function App() {
       <ConfirmModal
         open={showCancelModal}
         title="Cancel Request or Logout"
-        message={
-          firebaseUser
-            ? 'Clear all items from the current cart, or sign out of your Firebase session?'
-            : 'Clear all items currently queued in your Material/Part cart and reset the form?'
-        }
+        message="Clear all items from the current cart, or sign out and return to the sign-in page?"
         confirmLabel="Clear Cart"
-        secondaryLabel={firebaseUser ? 'Sign Out' : undefined}
+        secondaryLabel="Sign Out"
         tone="amber"
         onConfirm={() => {
           setCart([]);
@@ -1482,14 +1566,10 @@ export default function App() {
           setShowCancelModal(false);
           pushToast('info', 'Cart cleared', 'Material request form has been reset.');
         }}
-        onSecondary={
-          firebaseUser
-            ? async () => {
-                setShowCancelModal(false);
-                await handleSignOut();
-              }
-            : undefined
-        }
+        onSecondary={async () => {
+          setShowCancelModal(false);
+          await handleSignOut();
+        }}
         onCancel={() => setShowCancelModal(false)}
       />
 
