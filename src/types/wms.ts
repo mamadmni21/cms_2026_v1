@@ -10,6 +10,8 @@ export type TopNavSection =
   | 'history'
   | 'hrm'
   | 'crm'
+  | 'finance'
+  | 'purchasing'
   | 'erp'
   | 'mes';
 

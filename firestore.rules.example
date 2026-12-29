@@ -631,5 +631,73 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['payloadJson', 'updatedAt', 'updatedBy']);
       allow delete: if false;
     }
+
+    // ---- Shared JSON Workspace State Helper (CRM, Finance, Purchasing) ----
+    function isValidWorkspaceState(data) {
+      return data.orgId is string && data.orgId == 'pt-stn'
+        && data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 900000
+        && data.updatedAt is timestamp
+        && isNonEmptyString(data.updatedBy, 1, 128);
+    }
+
+    match /crmState/{docId} {
+      allow get: if isValidId(docId) && docId == 'workspace' && isSignedIn() && (resource == null || existing().orgId == 'pt-stn');
+      allow list: if false;
+      allow create: if isValidId(docId) && docId == 'workspace'
+        && isVerified()
+        && isValidWorkspaceState(incoming())
+        && incoming().keys().hasAll(['orgId', 'payloadJson', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['orgId', 'payloadJson', 'updatedAt', 'updatedBy'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && docId == 'workspace'
+        && isVerified()
+        && isValidWorkspaceState(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['payloadJson', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
+    }
+
+    match /financeState/{docId} {
+      allow get: if isValidId(docId) && docId == 'workspace' && isSignedIn() && (resource == null || existing().orgId == 'pt-stn');
+      allow list: if false;
+      allow create: if isValidId(docId) && docId == 'workspace'
+        && isVerified()
+        && isValidWorkspaceState(incoming())
+        && incoming().keys().hasAll(['orgId', 'payloadJson', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['orgId', 'payloadJson', 'updatedAt', 'updatedBy'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && docId == 'workspace'
+        && isVerified()
+        && isValidWorkspaceState(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['payloadJson', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
+    }
+
+    match /purchasingState/{docId} {
+      allow get: if isValidId(docId) && docId == 'workspace' && isSignedIn() && (resource == null || existing().orgId == 'pt-stn');
+      allow list: if false;
+      allow create: if isValidId(docId) && docId == 'workspace'
+        && isVerified()
+        && isValidWorkspaceState(incoming())
+        && incoming().keys().hasAll(['orgId', 'payloadJson', 'updatedAt', 'updatedBy'])
+        && incoming().keys().hasOnly(['orgId', 'payloadJson', 'updatedAt', 'updatedBy'])
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId) && docId == 'workspace'
+        && isVerified()
+        && isValidWorkspaceState(incoming())
+        && incoming().orgId == existing().orgId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['payloadJson', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
+    }
   }
 }

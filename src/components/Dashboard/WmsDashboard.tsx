@@ -10,7 +10,9 @@ import {
   Handshake,
   Landmark,
   Package,
+  ShoppingCart,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { getRackStats } from '../../data/warehouseLayout';
 import { MaterialRequest, PartRecord, RackStatus, TopNavSection } from '../../types/wms';
@@ -112,11 +114,31 @@ export function WmsDashboard({
       id: 'crm',
       code: 'CRM',
       title: 'Customer Relations',
-      desc: 'Leads & sales pipeline',
+      desc: 'Kanban pipeline, contacts & automation',
       metric: `$${Math.round(crmPipelineValue / 1000)}k · ${crmLeadCount} leads`,
       icon: Handshake,
       badgeBg: 'bg-amber-600 text-white',
       borderHover: 'hover:border-amber-400',
+    },
+    {
+      id: 'finance',
+      code: 'FIN',
+      title: 'Finance & Accounting',
+      desc: 'Cash flow, AR/AP invoices & budgets',
+      metric: 'Ledger & AR/AP',
+      icon: Wallet,
+      badgeBg: 'bg-teal-700 text-white',
+      borderHover: 'hover:border-teal-400',
+    },
+    {
+      id: 'purchasing',
+      code: 'PRC',
+      title: 'Purchasing',
+      desc: 'PR approvals, POs & vendors',
+      metric: 'Procurement',
+      icon: ShoppingCart,
+      badgeBg: 'bg-rose-600 text-white',
+      borderHover: 'hover:border-rose-400',
     },
     {
       id: 'erp',
@@ -164,7 +186,7 @@ export function WmsDashboard({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           {moduleLaunchers.map((mod) => {
             const Icon = mod.icon;
             return (

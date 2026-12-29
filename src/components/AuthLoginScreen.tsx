@@ -10,7 +10,9 @@ import {
   Landmark,
   Loader2,
   ShieldCheck,
+  ShoppingCart,
   Users,
+  Wallet,
 } from 'lucide-react';
 
 export interface EmailRegistrationPayload {
@@ -58,9 +60,23 @@ const SUITE_MODULES = [
   {
     code: 'CRM',
     name: 'Customer Relations',
-    desc: 'Lead tracking, sales pipeline stages, and deal values.',
+    desc: 'Kanban pipeline, contacts, timeline, automation, and audit logs.',
     icon: Handshake,
     accent: 'text-amber-700 bg-amber-50 border-amber-200/80',
+  },
+  {
+    code: 'FIN',
+    name: 'Finance & Accounting',
+    desc: 'Cash flow journal, AR/AP invoices, budgets vs actual, and CSV reports.',
+    icon: Wallet,
+    accent: 'text-teal-700 bg-teal-50 border-teal-200/80',
+  },
+  {
+    code: 'PRC',
+    name: 'Purchasing & Procurement',
+    desc: 'Purchase requests, approval-to-PO flow, orders, and vendor directory.',
+    icon: ShoppingCart,
+    accent: 'text-rose-700 bg-rose-50 border-rose-200/80',
   },
   {
     code: 'ERP',
@@ -205,8 +221,8 @@ export function AuthLoginScreen({
             </h1>
             <p className="text-sm text-stone-600 mt-2 leading-relaxed max-w-xl">
               Manage warehouse inventory, part requisitions, workforce attendance, customer
-              pipelines, procurement orders, and shop-floor production from one workspace synced to
-              Cloud Firestore.
+              pipelines, finance &amp; accounting, purchasing &amp; procurement, ERP orders, and
+              shop-floor production from one workspace synced to Cloud Firestore.
             </p>
           </div>
 

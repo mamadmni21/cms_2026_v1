@@ -27,8 +27,10 @@ import { HistoryTab } from './components/HistoryTab';
 import { InventoryTab } from './components/InventoryTab';
 import { CrmModule } from './components/Modules/CrmModule';
 import { ErpModule } from './components/Modules/ErpModule';
+import { FinanceModule } from './components/Modules/FinanceModule';
 import { HrmModule } from './components/Modules/HrmModule';
 import { MesModule } from './components/Modules/MesModule';
+import { PurchasingModule } from './components/Modules/PurchasingModule';
 import { CartPanel } from './components/RequestForm/CartPanel';
 import { ItemDetailsPanel } from './components/RequestForm/ItemDetailsPanel';
 import { ItemSearchPanel } from './components/RequestForm/ItemSearchPanel';
@@ -1222,9 +1224,11 @@ export default function App() {
   const navItems: Array<{ id: TopNavSection; label: string }> = [
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'storage', label: 'WMS' },
-    { id: 'requester', label: 'Part Requester' },
+    { id: 'requester', label: 'PRS' },
     { id: 'hrm', label: 'HRM' },
     { id: 'crm', label: 'CRM' },
+    { id: 'finance', label: 'Finance' },
+    { id: 'purchasing', label: 'Purchasing' },
     { id: 'erp', label: 'ERP' },
     { id: 'mes', label: 'MES' },
   ];
@@ -1563,9 +1567,19 @@ export default function App() {
           <CrmModule
             leads={crmLeads}
             isSignedIn={Boolean(firebaseUser)}
+            isAdmin={isAdmin}
             onSaveLead={handleSaveCrmLead}
             onDeleteLead={handleDeleteCrmLead}
+            onNotify={pushToast}
           />
+        )}
+
+        {activeSection === 'finance' && (
+          <FinanceModule isSignedIn={Boolean(firebaseUser)} onNotify={pushToast} />
+        )}
+
+        {activeSection === 'purchasing' && (
+          <PurchasingModule isSignedIn={Boolean(firebaseUser)} onNotify={pushToast} />
         )}
 
         {activeSection === 'erp' && (

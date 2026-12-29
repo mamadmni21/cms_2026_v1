@@ -1,111 +1,283 @@
-import { useMemo, useState } from 'react';
-import { Handshake, Plus, Search, Trash2, X } from 'lucide-react';
-import { CrmLead, CrmStage } from '../../types/wms';
+import { useEffect, useMemo, useState } from 'react';
+import { Handshake, RefreshCw, Shield, X } from 'lucide-react';
+import {
+  fetchCrmWorkspaceFromFirestore,
+  readLocalCrmWorkspace,
+  saveCrmWorkspaceToFirestore,
+  writeLocalCrmWorkspace,
+} from '../../modules/crm/data/crmRepository';
+import {
+  computeLeadScore,
+  createAuditEntry,
+  isRecordVisibleToRole,
+  runStageAutomation,
+} from '../../modules/crm/domain/crmEngine';
+import {
+  CrmAccount,
+  CrmActivity,
+  CrmAutomationRule,
+  CrmContact,
+  CrmCustomFieldDef,
+  CrmDeal,
+  CrmDocument,
+  CrmEmailTemplate,
+  CrmIntegrationConfig,
+  CrmLeadSource,
+  CrmRole,
+  CrmStageConfig,
+  CrmTask,
+  CrmWorkspaceState,
+} from '../../modules/crm/domain/types';
+import { CrmLead } from '../../types/wms';
 import { ConfirmModal } from '../ConfirmModal';
+import { CrmAuditLogTab, CrmSchemaSettingsTab } from './CRM/CrmAdminSettings';
+import {
+  CrmAutomationTab,
+  CrmDocumentsTab,
+  CrmIntegrationsTab,
+} from './CRM/CrmAutomationIntegrations';
+import { CrmAccountsTab, CrmTasksTab, CrmTimelineTab } from './CRM/CrmContactsAndTimeline';
+import { CrmDashboardTab, CrmKanbanTab } from './CRM/CrmPipelineAndDashboard';
+
+type CrmTab =
+  | 'dashboard'
+  | 'pipeline'
+  | 'accounts'
+  | 'timeline'
+  | 'tasks'
+  | 'automation'
+  | 'documents'
+  | 'integrations'
+  | 'audit'
+  | 'schema';
 
 interface CrmModuleProps {
   leads: CrmLead[];
   isSignedIn: boolean;
+  isAdmin?: boolean;
   onSaveLead: (lead: CrmLead) => Promise<void>;
   onDeleteLead: (id: string) => Promise<void>;
+  onNotify?: (type: 'success' | 'error' | 'warning' | 'info', title: string, desc?: string) => void;
 }
 
-const STAGES: CrmStage[] = ['New', 'Qualified', 'Proposal', 'Won', 'Lost'];
+const LEAD_SOURCES: CrmLeadSource[] = [
+  'Website',
+  'Referral',
+  'Trade Show',
+  'Cold Outreach',
+  'LinkedIn',
+  'Email Campaign',
+];
 
-const formatUsd = (val: number) =>
-  `$${Math.round(val).toLocaleString('en-US')}`;
+export function CrmModule({
+  isSignedIn,
+  isAdmin = false,
+  onNotify,
+}: CrmModuleProps) {
+  const [state, setState] = useState<CrmWorkspaceState>(() => readLocalCrmWorkspace());
+  const [tab, setTab] = useState<CrmTab>('dashboard');
+  const [role, setRole] = useState<CrmRole>(isAdmin ? 'Admin' : 'Manager');
+  const [syncing, setSyncing] = useState(false);
+  const [showNewDealModal, setShowNewDealModal] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<
+    { kind: 'deal'; id: string; label: string } | { kind: 'account'; id: string; label: string } | null
+  >(null);
 
-export function CrmModule({ leads, isSignedIn, onSaveLead, onDeleteLead }: CrmModuleProps) {
-  const [stageFilter, setStageFilter] = useState<'ALL' | CrmStage>('ALL');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<CrmLead | null>(null);
-  const [saving, setSaving] = useState(false);
+  // New Deal modal fields
+  const [dealTitle, setDealTitle] = useState('');
+  const [dealAccountId, setDealAccountId] = useState(state.accounts[0]?.id ?? '');
+  const [dealValue, setDealValue] = useState('40000');
+  const [dealStageId, setDealStageId] = useState(state.stages[0]?.id ?? 'new');
+  const [dealSource, setDealSource] = useState<CrmLeadSource>('Website');
+  const [dealOwner, setDealOwner] = useState('Rina Kusuma');
+  const [dealCloseDate, setDealCloseDate] = useState(
+    new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)
+  );
+  const [dealNotes, setDealNotes] = useState('');
+  const [dealCustom, setDealCustom] = useState<Record<string, string>>({});
 
-  const [company, setCompany] = useState('');
-  const [contactName, setContactName] = useState('');
-  const [sector, setSector] = useState('Manufacturing');
-  const [dealValue, setDealValue] = useState('25000');
-  const [stage, setStage] = useState<CrmStage>('New');
-  const [ownerName, setOwnerName] = useState('');
-  const [notes, setNotes] = useState('');
+  useEffect(() => {
+    writeLocalCrmWorkspace(state);
+  }, [state]);
 
-  const stats = useMemo(() => {
-    const activePipeline = leads
-      .filter((l) => l.stage !== 'Lost')
-      .reduce((sum, l) => sum + l.dealValue, 0);
-    const wonValue = leads
-      .filter((l) => l.stage === 'Won')
-      .reduce((sum, l) => sum + l.dealValue, 0);
-    const wonCount = leads.filter((l) => l.stage === 'Won').length;
-    const closedCount = leads.filter((l) => l.stage === 'Won' || l.stage === 'Lost').length;
-    const winRate = closedCount > 0 ? Math.round((wonCount / closedCount) * 100) : 0;
-    return { total: leads.length, activePipeline, wonValue, wonCount, winRate };
-  }, [leads]);
+  useEffect(() => {
+    if (!isSignedIn) return;
+    let active = true;
+    (async () => {
+      try {
+        const remote = await fetchCrmWorkspaceFromFirestore();
+        if (active && remote) setState(remote);
+      } catch {
+        // stay on local workspace cache
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isSignedIn]);
 
-  const filteredLeads = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return leads.filter((lead) => {
-      if (stageFilter !== 'ALL' && lead.stage !== stageFilter) return false;
-      if (!q) return true;
-      return (
-        lead.company.toLowerCase().includes(q) ||
-        lead.contactName.toLowerCase().includes(q) ||
-        lead.sector.toLowerCase().includes(q) ||
-        lead.ownerName.toLowerCase().includes(q)
-      );
-    });
-  }, [leads, stageFilter, searchQuery]);
+  const activeUserName = role === 'Sales Rep' ? 'Budi Santoso' : 'Rina Kusuma';
 
-  const handleCreateLead = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!company.trim() || !contactName.trim()) return;
-    setSaving(true);
-    try {
-      await onSaveLead({
-        id: `CRM-${Date.now().toString(36).toUpperCase()}`,
-        orgId: 'pt-stn',
-        company: company.trim(),
-        contactName: contactName.trim(),
-        sector: sector.trim() || 'Industrial',
-        dealValue: Math.max(0, Number(dealValue) || 0),
-        stage,
-        ownerName: ownerName.trim() || 'Sales Team',
-        notes: notes.trim(),
-        updatedAt: new Date().toISOString(),
-        updatedBy: 'local',
+  const commitState = (
+    nextBase: CrmWorkspaceState,
+    audit?: { action: string; entity: string; entityId: string; summary: string }
+  ) => {
+    const next: CrmWorkspaceState = audit
+      ? {
+          ...nextBase,
+          auditLog: [
+            createAuditEntry({
+              actor: activeUserName,
+              role,
+              ...audit,
+            }),
+            ...nextBase.auditLog,
+          ].slice(0, 300),
+        }
+      : nextBase;
+    setState(next);
+    if (isSignedIn) {
+      void saveCrmWorkspaceToFirestore(next).catch(() => {
+        // local cache preserved
       });
-      setShowAddModal(false);
-      setCompany('');
-      setContactName('');
-      setDealValue('25000');
-      setStage('New');
-      setOwnerName('');
-      setNotes('');
-    } finally {
-      setSaving(false);
     }
   };
 
-  const stageTone = (s: CrmStage) => {
-    switch (s) {
-      case 'Won':
-        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-      case 'Proposal':
-        return 'bg-amber-50 text-amber-800 border-amber-200';
-      case 'Qualified':
-        return 'bg-sky-50 text-sky-700 border-sky-200';
-      case 'Lost':
-        return 'bg-stone-100 text-stone-600 border-stone-200';
-      default:
-        return 'bg-indigo-50 text-indigo-700 border-indigo-200';
+  const handleManualSync = async () => {
+    setSyncing(true);
+    try {
+      const res = await saveCrmWorkspaceToFirestore(state);
+      if (res.synced) {
+        onNotify?.('success', 'CRM synced', 'All accounts, deals, and audit logs saved to Firestore.');
+      } else {
+        onNotify?.('info', 'Saved locally', 'Sign in with a verified email to sync with Firestore.');
+      }
+    } catch {
+      onNotify?.('warning', 'Sync skipped', 'Changes are safely stored in browser storage.');
+    } finally {
+      setSyncing(false);
     }
   };
+
+  const visibleAccounts = useMemo(
+    () => state.accounts.filter((a) => isRecordVisibleToRole(a.ownerName, role, activeUserName)),
+    [state.accounts, role, activeUserName]
+  );
+
+  const visibleDeals = useMemo(
+    () => state.deals.filter((d) => isRecordVisibleToRole(d.ownerName, role, activeUserName)),
+    [state.deals, role, activeUserName]
+  );
+
+  const accountsById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const a of state.accounts) m.set(a.id, a.name);
+    return m;
+  }, [state.accounts]);
+
+  const handleCreateDeal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dealTitle.trim()) return;
+    const stage = state.stages.find((s) => s.id === dealStageId) ?? state.stages[0];
+    const autoAssignRule = state.automationRules.find(
+      (r) => r.enabled && r.trigger === 'lead_created' && r.action === 'assign_owner' && r.assignOwnerName
+    );
+    const assignedOwner = autoAssignRule?.assignOwnerName || dealOwner.trim() || activeUserName;
+    const val = Math.max(0, Number(dealValue) || 0);
+    const now = new Date().toISOString();
+    const newDeal: CrmDeal = {
+      id: `DEAL-${Date.now().toString(36).toUpperCase()}`,
+      title: dealTitle.trim(),
+      accountId: dealAccountId || state.accounts[0]?.id || 'ACC-1',
+      value: val,
+      stageId: stage.id,
+      probability: stage.probability,
+      leadScore: computeLeadScore({ value: val, source: dealSource, stageProbability: stage.probability, activityCount: 0 }),
+      source: dealSource,
+      ownerName: assignedOwner,
+      expectedCloseDate: dealCloseDate,
+      notes: dealNotes.trim(),
+      customValues: { ...dealCustom },
+      createdAt: now,
+      updatedAt: now,
+    };
+    commitState(
+      { ...state, deals: [newDeal, ...state.deals] },
+      { action: 'CREATE', entity: 'Deal', entityId: newDeal.id, summary: `Created deal "${newDeal.title}" ($${val.toLocaleString('en-US')}) assigned to ${assignedOwner}.` }
+    );
+    setShowNewDealModal(false);
+    setDealTitle('');
+    setDealNotes('');
+    setDealCustom({});
+    onNotify?.('success', 'Deal created', autoAssignRule ? `Auto-assigned to ${assignedOwner}` : newDeal.title);
+  };
+
+  const handleMoveDeal = (dealId: string, newStageId: string) => {
+    const deal = state.deals.find((d) => d.id === dealId);
+    if (!deal || deal.stageId === newStageId) return;
+    const stage = state.stages.find((s) => s.id === newStageId);
+    if (!stage) return;
+
+    const actCount = state.activities.filter((a) => a.dealId === deal.id).length;
+    const updatedDeal: CrmDeal = {
+      ...deal,
+      stageId: newStageId,
+      probability: stage.probability,
+      leadScore: computeLeadScore({
+        value: deal.value,
+        source: deal.source,
+        stageProbability: stage.probability,
+        activityCount: actCount,
+      }),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const auto = runStageAutomation({
+      deal: updatedDeal,
+      stages: state.stages,
+      rules: state.automationRules,
+      actorName: activeUserName,
+    });
+
+    if (auto.updatedOwner) updatedDeal.ownerName = auto.updatedOwner;
+
+    commitState(
+      {
+        ...state,
+        deals: state.deals.map((d) => (d.id === dealId ? updatedDeal : d)),
+        tasks: [...auto.newTasks, ...state.tasks],
+        activities: [...auto.newActivities, ...state.activities],
+      },
+      {
+        action: 'STAGE_CHANGE',
+        entity: 'Deal',
+        entityId: deal.id,
+        summary: `Moved "${deal.title}" to ${stage.label}${auto.triggeredRuleNames.length ? ` (auto: ${auto.triggeredRuleNames.join(', ')})` : ''}.`,
+      }
+    );
+
+    if (auto.triggeredRuleNames.length > 0) {
+      onNotify?.('info', 'Automation triggered', auto.triggeredRuleNames.join(' · '));
+    }
+  };
+
+  const navTabs: Array<{ id: CrmTab; label: string }> = [
+    { id: 'dashboard', label: 'Dashboard & Reports' },
+    { id: 'pipeline', label: 'Pipeline Kanban' },
+    { id: 'accounts', label: 'Accounts & Contacts' },
+    { id: 'timeline', label: 'Timeline' },
+    { id: 'tasks', label: 'Tasks' },
+    { id: 'automation', label: 'Automation' },
+    { id: 'documents', label: 'Documents' },
+    { id: 'integrations', label: 'Integrations & CSV' },
+    { id: 'audit', label: 'Audit Log' },
+    { id: 'schema', label: 'Schema & RBAC' },
+  ];
 
   return (
     <div className="space-y-4">
       {/* Header Banner */}
-      <div className="bg-white border border-stone-200/90 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="bg-white border border-stone-200/90 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <span className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
             <Handshake className="w-5 h-5" />
@@ -115,275 +287,428 @@ export function CrmModule({ leads, isSignedIn, onSaveLead, onDeleteLead }: CrmMo
               Customer Relationship Management (CRM)
             </h1>
             <p className="text-xs text-stone-500">
-              Track customer leads, industrial accounts, deal stages, and pipeline value
-              {isSignedIn ? ' · synced to Firestore' : ' · local preview mode'}.
+              Full sales suite — pipeline, accounts, timeline, tasks, automation, documents, CSV/webhooks, RBAC &amp; audit log
+              {isSignedIn ? ' · Firestore' : ' · local mode'}.
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAddModal(true)}
-          className="h-9 px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          New Lead
-        </button>
-      </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
-          <p className="text-xs text-stone-500">Total Leads</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-stone-900 mt-1">
-            {stats.total}
-          </p>
-        </div>
-        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
-          <p className="text-xs text-stone-500">Active Pipeline</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-amber-700 mt-1">
-            {formatUsd(stats.activePipeline)}
-          </p>
-        </div>
-        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
-          <p className="text-xs text-stone-500">Won Deals</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-emerald-700 mt-1">
-            {stats.wonCount}
-          </p>
-          <p className="text-[11px] font-mono tabular-nums text-stone-500 mt-0.5">
-            {formatUsd(stats.wonValue)}
-          </p>
-        </div>
-        <div className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-xs">
-          <p className="text-xs text-stone-500">Win Rate</p>
-          <p className="text-2xl font-semibold font-mono tabular-nums text-stone-900 mt-1">
-            {stats.winRate}%
-          </p>
-        </div>
-      </div>
-
-      {/* Filter & Table Card */}
-      <div className="bg-white border border-stone-200/90 rounded-2xl shadow-xs overflow-hidden">
-        <div className="p-3 sm:p-4 border-b border-stone-200/80 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-stone-100 rounded-xl w-fit">
-            {(['ALL', ...STAGES] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setStageFilter(st)}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                  stageFilter === st
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                {st === 'ALL' ? 'All' : st}
-              </button>
-            ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg border border-stone-200 bg-stone-50 text-xs">
+            <Shield className="w-3.5 h-3.5 text-amber-600" />
+            <span className="text-stone-500">Role:</span>
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as CrmRole)}
+              aria-label="CRM Role"
+              className="bg-transparent font-semibold text-stone-900 focus:outline-none cursor-pointer"
+            >
+              <option value="Admin">Admin</option>
+              <option value="Manager">Manager</option>
+              <option value="Sales Rep">Sales Rep ({activeUserName})</option>
+            </select>
           </div>
 
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search company, contact, owner..."
-              className="h-8 pl-8 pr-3 text-xs border border-stone-200 rounded-lg bg-stone-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/30 w-60"
-            />
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-stone-50 text-stone-600 border-b border-stone-200/80">
-              <tr>
-                <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Company</th>
-                <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Contact</th>
-                <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Sector</th>
-                <th className="py-2.5 px-4 font-semibold whitespace-nowrap text-right">
-                  Deal Value
-                </th>
-                <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Stage</th>
-                <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Owner</th>
-                <th className="py-2.5 px-4 font-semibold">Notes</th>
-                <th className="py-2.5 px-4 font-semibold text-right whitespace-nowrap">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-100">
-              {filteredLeads.map((lead) => (
-                <tr key={lead.id} className="hover:bg-stone-50/70 transition-colors">
-                  <td className="py-2.5 px-4 font-semibold text-stone-900 whitespace-nowrap">
-                    {lead.company}
-                  </td>
-                  <td className="py-2.5 px-4 text-stone-700 whitespace-nowrap">
-                    {lead.contactName}
-                  </td>
-                  <td className="py-2.5 px-4 text-stone-600 whitespace-nowrap">{lead.sector}</td>
-                  <td className="py-2.5 px-4 font-mono tabular-nums font-medium text-stone-900 text-right whitespace-nowrap">
-                    {formatUsd(lead.dealValue)}
-                  </td>
-                  <td className="py-2.5 px-4 whitespace-nowrap">
-                    <select
-                      value={lead.stage}
-                      onChange={(e) =>
-                        onSaveLead({
-                          ...lead,
-                          stage: e.target.value as CrmStage,
-                          updatedAt: new Date().toISOString(),
-                        })
-                      }
-                      aria-label={`Stage for ${lead.company}`}
-                      className={`text-[11px] font-semibold px-2 py-1 rounded-md border cursor-pointer focus:outline-none ${stageTone(
-                        lead.stage
-                      )}`}
-                    >
-                      {STAGES.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="py-2.5 px-4 text-stone-600 whitespace-nowrap">{lead.ownerName}</td>
-                  <td className="py-2.5 px-4 text-stone-500 max-w-xs truncate">{lead.notes || '—'}</td>
-                  <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget(lead)}
-                      className="p-1.5 text-stone-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
-                      aria-label={`Delete ${lead.company}`}
-                      title="Delete lead"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {filteredLeads.length === 0 && (
-                <tr>
-                  <td colSpan={8} className="py-10 text-center text-stone-500">
-                    No CRM leads match your search or stage filter.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+          <button
+            type="button"
+            onClick={() => void handleManualSync()}
+            disabled={syncing}
+            className="h-9 px-3 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            Sync
+          </button>
         </div>
       </div>
 
-      {/* Add Lead Modal */}
-      {showAddModal && (
+      {/* Sub-navigation tabs */}
+      <div className="bg-white border border-stone-200/90 rounded-2xl p-1.5 shadow-xs flex items-center gap-1 overflow-x-auto wms-scroll">
+        {navTabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              tab === t.id
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'dashboard' && <CrmDashboardTab state={state} visibleDeals={visibleDeals} />}
+
+      {tab === 'pipeline' && (
+        <CrmKanbanTab
+          stages={state.stages}
+          deals={visibleDeals}
+          accountsById={accountsById}
+          role={role}
+          onOpenNewDeal={() => {
+            setDealAccountId(state.accounts[0]?.id ?? '');
+            setDealStageId(state.stages[0]?.id ?? 'new');
+            setShowNewDealModal(true);
+          }}
+          onMoveDeal={handleMoveDeal}
+          onDeleteDeal={(deal) => setDeleteTarget({ kind: 'deal', id: deal.id, label: deal.title })}
+        />
+      )}
+
+      {tab === 'accounts' && (
+        <CrmAccountsTab
+          state={state}
+          visibleAccounts={visibleAccounts}
+          role={role}
+          onAddAccount={(acc: Omit<CrmAccount, 'id' | 'createdAt'>) => {
+            const next: CrmAccount = {
+              ...acc,
+              id: `ACC-${Date.now().toString(36).toUpperCase()}`,
+              createdAt: new Date().toISOString(),
+            };
+            commitState(
+              { ...state, accounts: [next, ...state.accounts] },
+              { action: 'CREATE', entity: 'Account', entityId: next.id, summary: `Added account "${next.name}".` }
+            );
+            onNotify?.('success', 'Account added', next.name);
+          }}
+          onDeleteAccount={(acc) => setDeleteTarget({ kind: 'account', id: acc.id, label: acc.name })}
+          onAddContact={(con: Omit<CrmContact, 'id' | 'createdAt'>) => {
+            const next: CrmContact = {
+              ...con,
+              id: `CON-${Date.now().toString(36).toUpperCase()}`,
+              createdAt: new Date().toISOString(),
+            };
+            commitState(
+              { ...state, contacts: [next, ...state.contacts] },
+              { action: 'CREATE', entity: 'Contact', entityId: next.id, summary: `Linked contact "${next.name}" (${next.roleTag}).` }
+            );
+            onNotify?.('success', 'Contact linked', next.name);
+          }}
+        />
+      )}
+
+      {tab === 'timeline' && (
+        <CrmTimelineTab
+          state={state}
+          onAddActivity={(act: Omit<CrmActivity, 'id' | 'occurredAt'>) => {
+            const next: CrmActivity = {
+              ...act,
+              id: `ACT-${Date.now().toString(36).toUpperCase()}`,
+              actorName: activeUserName,
+              occurredAt: new Date().toISOString(),
+            };
+            commitState(
+              { ...state, activities: [next, ...state.activities] },
+              { action: 'LOG_ACTIVITY', entity: act.type, entityId: next.id, summary: act.subject }
+            );
+            onNotify?.('success', 'Activity logged', next.subject);
+          }}
+        />
+      )}
+
+      {tab === 'tasks' && (
+        <CrmTasksTab
+          state={state}
+          onAddTask={(task: Omit<CrmTask, 'id' | 'createdAt' | 'done'>) => {
+            const next: CrmTask = {
+              ...task,
+              id: `TSK-${Date.now().toString(36).toUpperCase()}`,
+              done: false,
+              createdAt: new Date().toISOString(),
+            };
+            commitState(
+              { ...state, tasks: [next, ...state.tasks] },
+              { action: 'CREATE', entity: 'Task', entityId: next.id, summary: `Created follow-up "${next.title}" due ${next.dueDate}.` }
+            );
+            onNotify?.('success', 'Task added', next.title);
+          }}
+          onToggleTask={(id) =>
+            commitState({
+              ...state,
+              tasks: state.tasks.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
+            })
+          }
+          onDeleteTask={(id) =>
+            commitState(
+              { ...state, tasks: state.tasks.filter((t) => t.id !== id) },
+              { action: 'DELETE', entity: 'Task', entityId: id, summary: 'Removed follow-up task.' }
+            )
+          }
+        />
+      )}
+
+      {tab === 'automation' && (
+        <CrmAutomationTab
+          state={state}
+          role={role}
+          onToggleRule={(id) =>
+            commitState(
+              {
+                ...state,
+                automationRules: state.automationRules.map((r) =>
+                  r.id === id ? { ...r, enabled: !r.enabled } : r
+                ),
+              },
+              { action: 'TOGGLE_RULE', entity: 'Automation', entityId: id, summary: 'Toggled workflow automation rule.' }
+            )
+          }
+          onAddRule={(rule: Omit<CrmAutomationRule, 'id'>) => {
+            const next: CrmAutomationRule = { ...rule, id: `RULE-${Date.now().toString(36).toUpperCase()}` };
+            commitState(
+              { ...state, automationRules: [next, ...state.automationRules] },
+              { action: 'CREATE', entity: 'Automation', entityId: next.id, summary: `Created rule "${next.name}".` }
+            );
+          }}
+          onDeleteRule={(id) =>
+            commitState({
+              ...state,
+              automationRules: state.automationRules.filter((r) => r.id !== id),
+            })
+          }
+          onAddTemplate={(tpl: Omit<CrmEmailTemplate, 'id'>) => {
+            const next: CrmEmailTemplate = { ...tpl, id: `TPL-${Date.now().toString(36).toUpperCase()}` };
+            commitState({ ...state, emailTemplates: [next, ...state.emailTemplates] });
+            onNotify?.('success', 'Template saved', next.name);
+          }}
+        />
+      )}
+
+      {tab === 'documents' && (
+        <CrmDocumentsTab
+          state={state}
+          onAddDocument={(doc: Omit<CrmDocument, 'id' | 'uploadedAt'>) => {
+            const next: CrmDocument = {
+              ...doc,
+              id: `DOC-${Date.now().toString(36).toUpperCase()}`,
+              uploadedBy: activeUserName,
+              uploadedAt: new Date().toISOString(),
+            };
+            commitState(
+              { ...state, documents: [next, ...state.documents] },
+              { action: 'UPLOAD', entity: 'Document', entityId: next.id, summary: `Uploaded ${next.kind}: "${next.name}".` }
+            );
+            onNotify?.('success', 'Document uploaded', next.name);
+          }}
+          onDeleteDocument={(id) =>
+            commitState(
+              { ...state, documents: state.documents.filter((d) => d.id !== id) },
+              { action: 'DELETE', entity: 'Document', entityId: id, summary: 'Deleted attached document.' }
+            )
+          }
+        />
+      )}
+
+      {tab === 'integrations' && (
+        <CrmIntegrationsTab
+          state={state}
+          role={role}
+          onUpdateIntegrations={(integrations: CrmIntegrationConfig) => {
+            commitState(
+              { ...state, integrations },
+              { action: 'UPDATE', entity: 'Integration', entityId: 'config', summary: 'Updated email/chat/webhook integration settings.' }
+            );
+            onNotify?.('success', 'Integration updated', 'Configuration saved.');
+          }}
+          onBulkImportCsv={(rows) => {
+            const now = new Date().toISOString();
+            const firstStage = state.stages[0];
+            const newAccounts: CrmAccount[] = [];
+            const newContacts: CrmContact[] = [];
+            const newDeals: CrmDeal[] = [];
+            rows.forEach((r, idx) => {
+              const accId = `ACC-CSV-${Date.now().toString(36)}-${idx}`;
+              const conId = `CON-CSV-${Date.now().toString(36)}-${idx}`;
+              newAccounts.push({
+                id: accId,
+                name: r.company,
+                sector: r.sector,
+                status: 'Prospect',
+                source: 'Cold Outreach',
+                city: r.city,
+                website: '',
+                ownerName: activeUserName,
+                annualRevenue: 0,
+                notes: 'Imported via CSV',
+                customValues: {},
+                createdAt: now,
+              });
+              newContacts.push({
+                id: conId,
+                accountId: accId,
+                name: r.contactName,
+                title: 'Contact',
+                email: r.email,
+                phone: '',
+                source: 'Cold Outreach',
+                roleTag: 'Influencer',
+                ownerName: activeUserName,
+                createdAt: now,
+              });
+              newDeals.push({
+                id: `DEAL-CSV-${Date.now().toString(36)}-${idx}`,
+                title: `${r.company} Opportunity`,
+                accountId: accId,
+                contactId: conId,
+                value: r.dealValue,
+                stageId: firstStage.id,
+                probability: firstStage.probability,
+                leadScore: computeLeadScore({ value: r.dealValue, source: 'Cold Outreach', stageProbability: firstStage.probability, activityCount: 0 }),
+                source: 'Cold Outreach',
+                ownerName: activeUserName,
+                expectedCloseDate: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+                notes: 'Imported from CSV',
+                customValues: {},
+                createdAt: now,
+                updatedAt: now,
+              });
+            });
+            commitState(
+              {
+                ...state,
+                accounts: [...newAccounts, ...state.accounts],
+                contacts: [...newContacts, ...state.contacts],
+                deals: [...newDeals, ...state.deals],
+              },
+              { action: 'CSV_IMPORT', entity: 'Bulk', entityId: 'csv', summary: `Imported ${rows.length} accounts, contacts, and deals.` }
+            );
+          }}
+        />
+      )}
+
+      {tab === 'audit' && <CrmAuditLogTab state={state} />}
+
+      {tab === 'schema' && (
+        <CrmSchemaSettingsTab
+          state={state}
+          role={role}
+          onUpdateStages={(stages: CrmStageConfig[]) =>
+            commitState(
+              { ...state, stages },
+              { action: 'SCHEMA_UPDATE', entity: 'Stages', entityId: 'pipeline', summary: `Updated pipeline stages (${stages.length} stages).` }
+            )
+          }
+          onAddCustomField={(field: CrmCustomFieldDef) =>
+            commitState(
+              { ...state, customFields: [...state.customFields, field] },
+              { action: 'SCHEMA_UPDATE', entity: 'CustomField', entityId: field.id, summary: `Added custom field "${field.label}" (${field.type}).` }
+            )
+          }
+          onRemoveCustomField={(id) =>
+            commitState(
+              { ...state, customFields: state.customFields.filter((f) => f.id !== id) },
+              { action: 'SCHEMA_UPDATE', entity: 'CustomField', entityId: id, summary: 'Removed custom field.' }
+            )
+          }
+          onUpdateQuota={(monthlyQuota) => {
+            commitState(
+              { ...state, integrations: { ...state.integrations, monthlyQuota } },
+              { action: 'QUOTA_UPDATE', entity: 'Quota', entityId: 'monthly', summary: `Set monthly target quota to $${monthlyQuota.toLocaleString('en-US')}.` }
+            );
+            onNotify?.('success', 'Quota updated', `$${monthlyQuota.toLocaleString('en-US')}`);
+          }}
+        />
+      )}
+
+      {/* New Deal Modal (with Custom Fields!) */}
+      {showNewDealModal && (
         <div
           className="fixed inset-0 z-50 bg-stone-900/40 backdrop-blur-[1px] flex items-center justify-center p-4"
-          onClick={() => setShowAddModal(false)}
+          onClick={() => setShowNewDealModal(false)}
         >
           <div
-            className="bg-white border border-stone-200 rounded-2xl shadow-xl w-full max-w-md overflow-hidden"
+            className="bg-white border border-stone-200 rounded-2xl shadow-xl w-full max-w-md overflow-hidden max-h-[90vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-4 border-b border-stone-100 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-stone-900">New CRM Lead</h2>
-              <button
-                type="button"
-                onClick={() => setShowAddModal(false)}
-                className="p-1 text-stone-400 hover:text-stone-700 rounded cursor-pointer"
-                aria-label="Close modal"
-              >
+              <h2 className="text-sm font-semibold text-stone-900">New CRM Deal</h2>
+              <button type="button" onClick={() => setShowNewDealModal(false)} className="p-1 text-stone-400 hover:text-stone-700 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleCreateLead} className="p-5 space-y-3 text-xs">
+            <form onSubmit={handleCreateDeal} className="p-5 space-y-3 text-xs overflow-y-auto">
               <label className="block space-y-1">
-                <span className="font-medium text-stone-700">Company</span>
-                <input
-                  required
-                  value={company}
-                  onChange={(e) => setCompany(e.target.value)}
-                  placeholder="PT Sinar Industri"
-                  className="w-full h-9 px-3 border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                />
+                <span className="font-medium text-stone-700">Deal Title</span>
+                <input required value={dealTitle} onChange={(e) => setDealTitle(e.target.value)} placeholder="Q2 Precision Valve Supply" className="w-full h-9 px-3 border border-stone-200 rounded-lg" />
               </label>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="font-medium text-stone-700">Contact Person</span>
-                  <input
-                    required
-                    value={contactName}
-                    onChange={(e) => setContactName(e.target.value)}
-                    placeholder="Bima Saputra"
-                    className="w-full h-9 px-3 border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="font-medium text-stone-700">Sector</span>
-                  <input
-                    value={sector}
-                    onChange={(e) => setSector(e.target.value)}
-                    placeholder="Manufacturing"
-                    className="w-full h-9 px-3 border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  />
-                </label>
-              </div>
+              <label className="block space-y-1">
+                <span className="font-medium text-stone-700">Account</span>
+                <select value={dealAccountId} onChange={(e) => setDealAccountId(e.target.value)} className="w-full h-9 px-2.5 border border-stone-200 rounded-lg bg-white">
+                  {state.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              </label>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block space-y-1">
                   <span className="font-medium text-stone-700">Deal Value (USD)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    value={dealValue}
-                    onChange={(e) => setDealValue(e.target.value)}
-                    className="w-full h-9 px-3 border border-stone-200 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  />
+                  <input type="number" min={0} required value={dealValue} onChange={(e) => setDealValue(e.target.value)} className="w-full h-9 px-3 border border-stone-200 rounded-lg font-mono" />
                 </label>
                 <label className="block space-y-1">
                   <span className="font-medium text-stone-700">Stage</span>
-                  <select
-                    value={stage}
-                    onChange={(e) => setStage(e.target.value as CrmStage)}
-                    className="w-full h-9 px-2.5 border border-stone-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                  >
-                    {STAGES.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
+                  <select value={dealStageId} onChange={(e) => setDealStageId(e.target.value)} className="w-full h-9 px-2.5 border border-stone-200 rounded-lg bg-white">
+                    {state.stages.map((s) => <option key={s.id} value={s.id}>{s.label} ({s.probability}%)</option>)}
                   </select>
                 </label>
               </div>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="font-medium text-stone-700">Source</span>
+                  <select value={dealSource} onChange={(e) => setDealSource(e.target.value as CrmLeadSource)} className="w-full h-9 px-2.5 border border-stone-200 rounded-lg bg-white">
+                    {LEAD_SOURCES.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-stone-700">Expected Close</span>
+                  <input type="date" value={dealCloseDate} onChange={(e) => setDealCloseDate(e.target.value)} className="w-full h-9 px-2.5 border border-stone-200 rounded-lg" />
+                </label>
+              </div>
               <label className="block space-y-1">
-                <span className="font-medium text-stone-700">Account Owner</span>
-                <input
-                  value={ownerName}
-                  onChange={(e) => setOwnerName(e.target.value)}
-                  placeholder="Rina Kusuma"
-                  className="w-full h-9 px-3 border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                />
+                <span className="font-medium text-stone-700">Owner</span>
+                <input value={dealOwner} onChange={(e) => setDealOwner(e.target.value)} className="w-full h-9 px-3 border border-stone-200 rounded-lg" />
               </label>
+
+              {state.customFields.length > 0 && (
+                <div className="pt-2 border-t border-stone-100 space-y-2">
+                  <p className="text-[11px] font-semibold text-stone-500 uppercase tracking-wide">Custom Fields</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {state.customFields.map((cf) => (
+                      <label key={cf.id} className="block space-y-1">
+                        <span className="font-medium text-stone-700">{cf.label}</span>
+                        {cf.type === 'select' && cf.options?.length ? (
+                          <select
+                            value={dealCustom[cf.key] ?? ''}
+                            onChange={(e) => setDealCustom((prev) => ({ ...prev, [cf.key]: e.target.value }))}
+                            className="w-full h-8 px-2 border border-stone-200 rounded-lg bg-white"
+                          >
+                            <option value="">Select...</option>
+                            {cf.options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                          </select>
+                        ) : (
+                          <input
+                            type={cf.type === 'number' ? 'number' : 'text'}
+                            value={dealCustom[cf.key] ?? ''}
+                            onChange={(e) => setDealCustom((prev) => ({ ...prev, [cf.key]: e.target.value }))}
+                            className="w-full h-8 px-2.5 border border-stone-200 rounded-lg"
+                          />
+                        )}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <label className="block space-y-1">
                 <span className="font-medium text-stone-700">Notes</span>
-                <textarea
-                  rows={2}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Scope, delivery window, or key requirements"
-                  className="w-full p-2.5 border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/30"
-                />
+                <textarea rows={2} value={dealNotes} onChange={(e) => setDealNotes(e.target.value)} className="w-full p-2.5 border border-stone-200 rounded-lg" />
               </label>
-              <div className="pt-3 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="h-9 px-4 rounded-lg border border-stone-200 text-stone-700 font-medium hover:bg-stone-50 cursor-pointer"
-                >
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button type="button" onClick={() => setShowNewDealModal(false)} className="h-9 px-4 rounded-lg border border-stone-200 text-stone-700 font-medium cursor-pointer">
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="h-9 px-4 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold disabled:opacity-60 cursor-pointer"
-                >
-                  {saving ? 'Saving...' : 'Save Lead'}
+                <button type="submit" className="h-9 px-4 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer">
+                  Create Deal
                 </button>
               </div>
             </form>
@@ -393,13 +718,27 @@ export function CrmModule({ leads, isSignedIn, onSaveLead, onDeleteLead }: CrmMo
 
       <ConfirmModal
         open={Boolean(deleteTarget)}
-        title="Delete CRM Lead"
-        message={deleteTarget ? `Delete ${deleteTarget.company} from the sales pipeline?` : ''}
+        title={`Delete CRM ${deleteTarget?.kind === 'account' ? 'Account' : 'Deal'}`}
+        message={deleteTarget ? `Delete "${deleteTarget.label}"? This action is recorded in the audit log.` : ''}
         confirmLabel="Delete"
         tone="red"
-        onConfirm={async () => {
+        onConfirm={() => {
           if (deleteTarget) {
-            await onDeleteLead(deleteTarget.id);
+            if (deleteTarget.kind === 'deal') {
+              commitState(
+                { ...state, deals: state.deals.filter((d) => d.id !== deleteTarget.id) },
+                { action: 'DELETE', entity: 'Deal', entityId: deleteTarget.id, summary: `Deleted deal "${deleteTarget.label}".` }
+              );
+            } else {
+              commitState(
+                {
+                  ...state,
+                  accounts: state.accounts.filter((a) => a.id !== deleteTarget.id),
+                  contacts: state.contacts.filter((c) => c.accountId !== deleteTarget.id),
+                },
+                { action: 'DELETE', entity: 'Account', entityId: deleteTarget.id, summary: `Deleted account "${deleteTarget.label}".` }
+              );
+            }
           }
           setDeleteTarget(null);
         }}
